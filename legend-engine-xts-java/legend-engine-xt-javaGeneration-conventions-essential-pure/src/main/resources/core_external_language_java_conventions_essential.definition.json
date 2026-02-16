@@ -1,0 +1,9 @@
+{
+    "name" : "core_external_language_java_conventions_essential",
+    "pattern" : "(meta::external::language::java|meta::protocols::generation::java|meta::pure::executionPlan::platformBinding::legendJava)(::.*)?",
+    "dependencies" :
+    [
+        "platform",
+        "core_external_language_java"
+    ]
+}

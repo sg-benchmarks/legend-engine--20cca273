@@ -1,0 +1,155 @@
+{
+  "include": [
+    {
+      "name": "server",
+      "modules": [
+        "legend-engine-server-http-server"
+      ]
+    },
+    {
+      "name": "core",
+      "modules": [
+        "legend-engine-pure-code-compiled-core",
+        "legend-engine-pure-code-scenario-quant-pure",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-unclassified",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-unclassified",        
+        "legend-engine-pure-runtime-java-extension-compiled-functions-json",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-json",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-relation",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-relation",      
+        "legend-engine-pure-runtime-java-extension-compiled-functions-standard",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-standard",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-variant",            
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-variant"
+      ]
+    },      
+    {
+      "name": "javaBinding",
+      "modules": [
+        "legend-engine-xt-javaPlatformBinding-PCT",
+        "legend-engine-xt-json-javaPlatformBinding-test",
+        "legend-engine-xt-flatdata-javaPlatformBinding-test"
+      ]
+    },
+    {
+      "name": "sql",
+      "modules": [
+        "legend-engine-xt-sql-expression-grammar",
+        "legend-engine-xt-sql-pure",
+        "legend-engine-xt-sql-http-api",
+        "legend-engine-xt-sql-reversePCT",  
+        "legend-engine-xt-sql-postgres-server"        
+      ]
+    },
+    {
+      "name": "graphql",
+      "modules": [
+        "legend-engine-xt-graphQL-http-api",
+        "legend-engine-xt-graphQL-grammar-integration"        
+      ]
+    },    
+    {
+      "name": "relationalStore",
+      "modules": [
+        "legend-engine-xt-relationalStore-core-pure",
+        "legend-engine-xt-relationalStore-executionPlan",
+        "legend-engine-xt-relationalStore-executionPlan-connection"
+      ]
+    },    
+    {
+      "name": "h2",
+      "modules": [
+        "legend-engine-xt-relationalStore-h2-PCT",
+        "legend-engine-xt-relationalStore-h2-SDT"
+      ]
+    },
+    {
+      "name": "duckdb",
+      "modules": [
+        "legend-engine-xt-relationalStore-duckdb-PCT",
+        "legend-engine-xt-relationalStore-duckdb-SDT"
+      ]
+    },
+    {
+      "name": "postgres",
+      "modules": [
+        "legend-engine-xt-relationalStore-postgres-PCT",
+        "legend-engine-xt-relationalStore-postgres-SDT"
+      ]
+    },
+    {
+      "name": "memsql",
+      "modules": [
+        "legend-engine-xt-relationalStore-memsql-PCT",
+        "legend-engine-xt-relationalStore-memsql-SDT"
+      ]
+    },
+    {
+      "name": "snowflake",
+      "modules": [
+        "legend-engine-xt-relationalStore-snowflake-PCT",
+        "legend-engine-xt-relationalStore-snowflake-sqlDialectTranslation-pure"
+      ]
+    },
+    {
+      "name": "spanner",
+      "modules": [
+        "legend-engine-xt-relationalStore-spanner-PCT"
+      ]
+    },
+    {
+      "name": "sqlserver",
+      "modules": [
+        "legend-engine-xt-relationalStore-sqlserver-PCT"
+      ]
+    },
+    {
+      "name": "databricks",
+      "modules": [
+        "legend-engine-xt-relationalStore-databricks-PCT"
+      ]
+    },
+    {
+      "name": "oracle",
+      "modules": [
+        "legend-engine-xt-relationalStore-oracle-PCT"
+      ]
+    },
+    {
+      "name": "elasticsearch",
+      "modules": [
+        "legend-engine-xt-elasticsearch-executionPlan-test"
+      ]
+    },
+    {
+      "name": "deephaven",
+      "modules": [
+        "legend-engine-xt-deephaven-executionPlan-test",
+        "legend-engine-xt-deephaven-PCT"
+      ]
+    },
+    {
+      "name": "ide-tools",
+      "modules": [
+        "legend-engine-pure-runtime-java-extension-compiled-functions-javaCompiler",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-javaCompiler",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-legendCompiler",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-legendCompiler",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-planExecution",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-planExecution",
+        "legend-engine-pure-runtime-java-extension-compiled-functions-pureExtensions",
+        "legend-engine-pure-runtime-java-extension-interpreted-functions-pureExtensions"
+      ]
+    },
+    {
+      "name": "python",
+      "modules": [
+        "legend-engine-xt-python-functions-execution-pure",
+        "legend-engine-xt-python-functions-execution-runtime-java-extension-shared",
+        "legend-engine-xt-python-functions-execution-runtime-java-extension-interpreted",
+        "legend-engine-xt-python-functions-execution-runtime-java-extension-compiled",
+        "legend-engine-xt-python-reversePCT-legendQL"
+      ]
+    }
+  ]
+}

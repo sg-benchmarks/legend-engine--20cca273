@@ -1,0 +1,190 @@
+import meta::pure::metamodel::relation::*;
+import meta::pure::graphFetch::*;
+import meta::pure::extension::*;
+import meta::pure::metamodel::serialization::grammar::*;
+import meta::external::dataquality::tests::*;
+import meta::external::dataquality::*;
+
+function meta::external::dataquality::tests::loadDataQuality(tree:String[1]):DataQuality<Any>[1]
+{
+  let model = readFile('/core_dataquality_test/dataquality_test_model.pure')->toOne();
+  let extra = readFile('/core_dataquality_test/dataquality_test_model_legend.txt')->toOne();
+
+  let dq =
+    '###DataQualityValidation\n' +
+    'DataQualityValidation meta::external::dataquality::tests::domain::Validation' +
+    '{' +
+    '    context: fromMappingAndRuntime(meta::external::dataquality::tests::domain::dataqualitymappings, meta::external::dataquality::tests::domain::DataQualityRuntime);' +
+    '    validationTree: ' + $tree + ';' +
+    '}';
+
+  let code = $model + '\n' + $extra + '\n' + $dq;
+
+  let compiled = meta::legend::compileLegendGrammar($code);
+
+  $compiled->filter(c | $c->elementToPath() == 'meta::external::dataquality::tests::domain::Validation')->toOne()->cast(@DataQuality<Any>);
+}
+
+function meta::external::dataquality::tests::loadDataQualityRelationValidation(dq:String[1]):DataQualityRelationValidation[1]
+{
+  loadModel($dq)->filter(c | $c->elementToPath() == 'meta::external::dataquality::tests::domain::RelationValidation')->toOne()->cast(@DataQualityRelationValidation);
+}
+
+function meta::external::dataquality::tests::loadModel(items:String[*]):PackageableElement[*]
+{
+  let model = readFile('/core_dataquality_test/dataquality_test_model.pure')->toOne();
+  let extra = readFile('/core_dataquality_test/dataquality_test_model_legend.txt')->toOne();
+
+  let code = $model + '\n' + $extra + '\n' + $items->joinStrings('\n');
+
+  meta::legend::compileLegendGrammar($code);
+}
+
+function meta::external::dataquality::tests::doTest(tree:String[1], expected:FunctionDefinition<Any>[1]):Boolean[1]
+{
+  let dataQuality = loadDataQuality($tree);
+
+  let actual = meta::external::dataquality::generateDataQualityQuery($dataQuality, [], false);
+
+  assertLambdaAndJSONEquals($expected, $actual);
+}
+
+function meta::external::dataquality::tests::doTest(tree:String[1], expected:FunctionDefinition<Any>[1], assertLambda:Boolean[1], assertJson:Boolean[1]):Boolean[1]
+{
+  let dataQuality = loadDataQuality($tree);
+
+  let actual = meta::external::dataquality::generateDataQualityQuery($dataQuality, [], false);
+
+  if ($assertLambda, | assertLambdaEquals($expected, $actual), | true);
+  if ($assertJson, | assertLambdaJSONEquals($expected, $actual), | true);
+}
+
+function meta::external::dataquality::tests::doRelationTest(dq:String[1], validationNames:String[*], expected:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1]):Boolean[1]
+{
+  doRelationTest($dq, $validationNames, $expected, $packageableRuntimeAsString, false, false)
+}
+
+function meta::external::dataquality::tests::doRelationTest(dq:String[1], validationNames:String[*], expected:String[1], packageableRuntimeAsString: String[1], castDQColumnsToPrimitive:Boolean[1], removeFrom:Boolean[1]):Boolean[1]
+{
+  let dataqualityRelationValidation = $dq->loadDataQualityRelationValidation();
+
+  let actual = $dataqualityRelationValidation->meta::external::dataquality::generateDataqualityRelationValidationLambda($validationNames, [], true, $castDQColumnsToPrimitive, $removeFrom);
+
+  assertLambdaEquals($expected, $actual->cast(@LambdaFunction<Any>), $packageableRuntimeAsString, !$removeFrom);
+}
+
+function meta::external::dataquality::tests::doRelationTest(dq:String[1], validationNames:String[*], expected:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1], castDQColumnsToPrimitive:Boolean[1], removeFrom:Boolean[1]):Boolean[1]
+{
+  let dataqualityRelationValidation = $dq->loadDataQualityRelationValidation();
+
+  let actual = $dataqualityRelationValidation->meta::external::dataquality::generateDataqualityRelationValidationLambda($validationNames, [], true, $castDQColumnsToPrimitive, $removeFrom);
+
+  assertLambdaEquals($expected, $actual->cast(@LambdaFunction<Any>), $packageableRuntimeAsString, !$removeFrom);
+}
+
+function meta::external::dataquality::tests::doRelationRowCountTest(dq:String[1], validationName:String[1], expected:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1]):Boolean[1]
+{
+  let dataqualityRelationValidation = $dq->loadDataQualityRelationValidation();
+
+  let actual = $dataqualityRelationValidation->meta::external::dataquality::generateMainQueryCountLambda(false);
+
+  assertLambdaEquals($expected, $actual->cast(@LambdaFunction<Any>), $packageableRuntimeAsString);
+}
+
+function meta::external::dataquality::tests::doRelationTestWithLimit(dq:String[1], validationName:String[1], expected:FunctionDefinition<Any>[1], resultLimit: Integer[1], packageableRuntimeAsString: String[1]):Boolean[1]
+{
+  let dataqualityRelationValidation = $dq->loadDataQualityRelationValidation();
+
+  let actual = $dataqualityRelationValidation->meta::external::dataquality::generateDataqualityRelationValidationLambda($validationName, $resultLimit);
+
+  assertLambdaEquals($expected, $actual->cast(@LambdaFunction<Any>), $packageableRuntimeAsString);
+}
+
+function meta::external::dataquality::tests::doRelationTestWithoutDQColumns(dq:String[1], validationName:String[0..1], expected:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1]):Boolean[1]
+{
+  let dataqualityRelationValidation = $dq->loadDataQualityRelationValidation();
+
+  let actual = $dataqualityRelationValidation->meta::external::dataquality::generateDataqualityRelationValidationLambda($validationName, [], false);
+
+  assertLambdaEquals($expected, $actual->cast(@LambdaFunction<Any>), $packageableRuntimeAsString);
+}
+
+
+function meta::external::dataquality::tests::assertLambdaAndJSONEquals(expected:FunctionDefinition<Any>[1], actual:LambdaFunction<Any>[1]): Boolean[1]
+{
+  assertLambdaEquals($expected, $actual);
+  assertLambdaJSONEquals($expected, $actual);
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:FunctionDefinition<Any>[1], actual:FunctionDefinition<Any>[1]): Boolean[1]
+{
+  let config = ^meta::pure::metamodel::serialization::grammar::Configuration
+            (
+              fullPath = true,
+              extensions = ^meta::pure::metamodel::serialization::grammar::GrammarExtension(
+                                extraInstanceValueHandlers =
+                                  [
+                                    g:GraphFetchTree[1]| treeToString($g)
+                                  ]
+                            )
+            );
+  assertEquals($expected->printFunctionDefinition($config, ^meta::pure::metamodel::serialization::grammar::GContext(space='')), $actual->printFunctionDefinition($config, ^meta::pure::metamodel::serialization::grammar::GContext(space='')));
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:FunctionDefinition<Any>[1], actual:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1]): Boolean[1]
+{
+  assertLambdaEquals($expected, $actual, $packageableRuntimeAsString, true)
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:FunctionDefinition<Any>[1], actual:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1], fromExpected: Boolean[1]): Boolean[1]
+{
+  let config = grammarConfig();
+
+  assertLambdaEquals($expected->printFunctionDefinition($config, ^meta::pure::metamodel::serialization::grammar::GContext(space='')), $actual->printFunctionDefinition($config, ^meta::pure::metamodel::serialization::grammar::GContext(space='')), $packageableRuntimeAsString, $fromExpected);
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:String[1], actual:FunctionDefinition<Any>[1], packageableRuntimeAsString: String[1], fromExpected: Boolean[1]): Boolean[1]
+{
+  let config = grammarConfig();
+
+  assertLambdaEquals($expected, $actual->printFunctionDefinition($config, ^meta::pure::metamodel::serialization::grammar::GContext(space='')), $packageableRuntimeAsString, $fromExpected);
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:String[1], actual:String[1], packageableRuntimeAsString: String[1], fromExpected: Boolean[1]): Boolean[1]
+{
+  assert(($fromExpected && $actual->contains($packageableRuntimeAsString)) || (!$fromExpected && !$actual->contains($packageableRuntimeAsString)));  
+  assertLambdaEquals($expected, $actual->replace(['->meta::pure::mapping::from(', $packageableRuntimeAsString, ')']->joinStrings(), ''));
+}
+
+function meta::external::dataquality::tests::assertLambdaEquals(expected:String[1], actual:String[1]): Boolean[1]
+{
+  assertEquals($expected, $actual);
+}
+
+function meta::external::dataquality::tests::grammarConfig():meta::pure::metamodel::serialization::grammar::Configuration[1]
+{
+  ^meta::pure::metamodel::serialization::grammar::Configuration
+            (
+              fullPath = true,
+              extensions = [
+                              ^meta::pure::metamodel::serialization::grammar::GrammarExtension(
+                                  extraInstanceValueHandlers =
+                                    [
+                                      g:GraphFetchTree[1]| treeToString($g)
+                                    ]
+                              ),
+                              meta::relational::grammar::serialization::relationGrammarExtension()
+                            ]
+            );
+}
+
+
+function meta::external::dataquality::tests::assertLambdaJSONEquals(expected:FunctionDefinition<Any>[1], actual:FunctionDefinition<Any>[1]): Boolean[1]
+{
+  assertEquals($expected->functionJSON(), $actual->functionJSON());
+}
+
+function meta::external::dataquality::tests::functionJSON(func:FunctionDefinition<Any>[1]): String[1]
+{
+  $func->meta::protocols::pure::vX_X_X::transformation::fromPureGraph::transformLambda(defaultExtensions())->meta::json::toJSON(100);
+}

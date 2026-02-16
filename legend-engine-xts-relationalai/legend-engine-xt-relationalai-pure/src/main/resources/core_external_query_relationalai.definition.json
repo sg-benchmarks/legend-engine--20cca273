@@ -1,0 +1,16 @@
+{
+  "name" : "core_external_query_relationalai",
+  "pattern" : "(meta::external::store::rel)(::.*)?",
+  "dependencies": [
+    "platform",
+    "platform_dsl_store",
+    "platform_dsl_mapping",
+    "platform_dsl_path",
+    "platform_store_relational",
+    "core_functions_unclassified",
+    "core_functions_json",
+    "core_functions_standard",
+    "core",
+    "core_relational"
+  ]
+}

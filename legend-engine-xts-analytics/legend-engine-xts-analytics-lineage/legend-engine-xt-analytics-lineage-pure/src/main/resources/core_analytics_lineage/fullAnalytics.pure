@@ -1,0 +1,889 @@
+// Copyright 2022 Goldman Sachs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import meta::analytics::lineage::property::relation::scanRelations::*;
+import meta::analytics::lineage::property::*;
+import meta::pure::lineage::relation::scanRelations::scanRelationAccessor::*;
+import meta::pure::lineage::relation::scanRelations::*;
+import meta::relational::postProcessor::*;
+import meta::pure::store::set::*;
+import meta::pure::extension::*;
+import meta::pure::lineage::scanRelationAccessor::propertyTree::*;
+import meta::pure::metamodel::relation::*;
+import meta::analytics::lineage::scanRelationAccessor::*;
+import meta::pure::metamodel::serialization::grammar::*;
+import meta::pure::lineage::graph::*;
+import meta::pure::executionPlan::*;
+import meta::core::runtime::*;
+import meta::pure::lineage::scanRelations::*;
+import meta::external::store::model::*;
+import meta::pure::lineage::scanProject::*;
+import meta::pure::lineage::scanColumns::*;
+import meta::pure::lineage::scanMapping::*;
+import meta::analytics::lineage::flowClass::*;
+import meta::pure::lineage::scanProperties::*;
+import meta::analytics::lineage::flowDatabase::*;
+import meta::pure::lineage::scanExecutes::*;
+import meta::pure::lineage::scanProperties::propertyTree::*;
+import meta::analytics::lineage::*;
+import meta::pure::mapping::*;
+import meta::relational::metamodel::relation::*;
+import meta::relational::mapping::*;
+import meta::relational::metamodel::*;
+import meta::analytics::lineage::graph::*;
+import meta::analytics::lineage::flow::*;
+import meta::external::store::relational::runtime::*;
+import meta::relational::runtime::*;
+
+
+
+Class meta::analytics::lineage::FunctionAnalytics
+{
+   databaseLineage : Graph[1];
+   relationTree : RelationTree[1];
+   classLineage : Graph[1];
+   functionTrees : PropertyPathTree[*];
+   reportLineage : ReportLineage[1];
+   propertyLineage: PropertyLineageReport[1];
+}
+
+Class meta::analytics::lineage::FunctionAnalyticsConfig
+{
+  databaseLineage: Boolean[1];
+  classLineage: Boolean[1];
+  relationTree: Boolean[1];
+  reportLineage: Boolean[1];
+  propertyLineage:Boolean[0..1]; 
+  useV2Lineage:Boolean[0..1];
+}
+
+Class meta::analytics::lineage::ReportLineage
+{
+   columns : ReportColumn[*];
+}
+
+Class meta::analytics::lineage::ReportColumn
+{
+   name : String[1];
+   propertyTree : PropertyPathTree[1];
+   columns : ColumnWithContext[*];
+   accessorColumns:meta::analytics::lineage::Column[*];
+   lineageProperty:meta::analytics::lineage::property::LineageProperty[*];
+   leafProperty: meta::analytics::lineage::property::LineageProperty[*];
+
+}
+
+
+
+Class meta::analytics::lineage::ServiceLineage
+{
+   columns : ServiceColumn[*];
+}
+
+Class meta::analytics::lineage::ServiceColumn
+{
+   serviceColumn : String[1];
+   dataSetMappingEnrichedPropertyTree : DataSetMappingEnrichedPropertyTree[1];
+}
+
+Class meta::analytics::lineage::PropertyLineage
+{
+   propertyTransforms : PropertyTransform[*];
+}
+
+Class meta::analytics::lineage::PropertyTransform
+{
+   targetProperty: PropertyElement[1];
+   propertyTree : PropertyPathTree[1];
+   srcProperties: PropertyElement[*];
+   targetPropertyTransforms: PropertyTransform[*];
+}
+
+Class meta::analytics::lineage::PropertyLineageState
+{
+   processed:Map<String, PropertyLineage>[1];
+}
+
+Class meta::analytics::lineage::PropertyElement
+{
+   <<equality.Key>> class : String[1];
+   <<equality.Key>> name : String[1];
+   type : String[0..1];
+}
+
+
+
+
+function meta::analytics::lineage::buildDefaultAnalyticsConfig(): FunctionAnalyticsConfig[1]
+{
+  ^FunctionAnalyticsConfig
+  (
+    databaseLineage = true,
+    classLineage = true,
+    relationTree = true,
+    reportLineage = true,
+    propertyLineage = false,
+    useV2Lineage = false
+  )
+}
+Class meta::analytics::lineage::LineageInputFromFunctionDefinition
+{
+  mapping: Mapping[*];
+  runtime: Runtime[*];
+  funcBody: ValueSpecification[1..*];
+}
+
+
+function <<access.private>> meta::analytics::lineage::lineagePreEvalExtension():Extension[1]
+{
+ ^Extension(type='lineage',
+            availableFeatures = ^FeatureExtension(id='lineage',
+                                                 shouldStopPreeval= {a:Any[*] | $a->match([ f: SimpleFunctionExpression[1] | $f.func->in([meta::pure::functions::string::parseDate_String_1__Date_1_,meta::pure::functions::lang::cast_Any_m__T_1__T_m_ ]), //
+                                                                                            s: meta::external::query::sql::expression::SQLExpression<Any>[1] |true,
+
+                                                                                            a: Any[*] |false
+                                                                                              ])}
+                     ));
+}
+
+
+function meta::analytics::lineage::getLineageInputFromFunctionDefinition(f:FunctionDefinition<Any>[1], extensions:Extension[*]):LineageInputFromFunctionDefinition[1]
+{
+  let extensionsWithL = $extensions->concatenate(lineagePreEvalExtension());
+
+  let fromExprList =   $f->evaluateAndDeactivate()->meta::pure::router::preeval::preval($extensionsWithL).expressionSequence->filter(x| $x->instanceOf(FunctionExpression))->map(seq| $seq->cast(@FunctionExpression)->evaluateAndDeactivate()->meta::pure::functions::meta::findExpressionsForFunctionInValueSpecification([
+        meta::pure::mapping::from_TabularDataSet_1__Mapping_1__Runtime_1__ExecutionContext_1__TabularDataSet_1_,
+        meta::pure::mapping::from_TabularDataSet_1__Mapping_1__PackageableRuntime_1__ExecutionContext_1__TabularDataSet_1_,
+        meta::pure::mapping::from_T_m__Mapping_1__Runtime_1__T_m_,
+        meta::pure::mapping::from_T_m__Mapping_1__PackageableRuntime_1__T_m_,
+        meta::pure::mapping::from_TabularDataSet_1__Mapping_1__Runtime_1__TabularDataSet_1_,
+        meta::pure::mapping::from_TabularDataSet_1__Mapping_1__PackageableRuntime_1__TabularDataSet_1_,
+        meta::pure::mapping::withMapping_T_m__Mapping_1__T_m_, 
+        meta::pure::mapping::withChainedMappings_T_m__Mapping_MANY__T_m_
+      ])) //TODO: handle from_T_m__Runtime_1__T_m_
+      ->evaluateAndDeactivate();
+  let resolvedParams = if($fromExprList->isEmpty(), |[], |$fromExprList->map(x|$x.parametersValues->tail()->map(p|$p->evaluateAndDeactivate()->match([i:InstanceValue[1]|$i.values, a: Any[1]| []]))));
+  let funcBody = $f.expressionSequence->evaluateAndDeactivate();
+
+  ^LineageInputFromFunctionDefinition //TODO: investigate ordering with chained froms
+  (
+    mapping = $resolvedParams->extractMappings(),
+    runtime = $resolvedParams->map(r | $r->match([runtime:Runtime[1] | $runtime, packageableRuntime:meta::pure::runtime::PackageableRuntime[1] | $packageableRuntime.runtimeValue, any:Any[1] | []])),
+    funcBody = $funcBody
+  );
+}
+
+function <<access.private>> meta::analytics::lineage::extractMappings(values:Any[*]):Mapping[*]
+{
+  $values->map(v| $v->match(
+    [
+      m:Mapping[1] | $m,
+      i:InstanceValue[1] | $i.values->extractMappings(),
+      a:Any[1] | []
+    ]
+  ))
+}
+
+//TODO: remove once backward comaptibility is sorted
+function meta::analytics::lineage::computeLineageLegacy(f:FunctionDefinition<Any>[1], m:Mapping[1], r:Runtime[0..1], extensions:meta::pure::extension::Extension[*], config: FunctionAnalyticsConfig[1]):FunctionAnalytics[1]
+{
+   let mappings = if($r->isEmpty(), |$m, |$m->concatenate(getMappingsFromRuntime($r->toOne())));
+   let modelToModelMappings = $mappings->init();
+
+   let sourceMapping = $mappings->last()->toOne();
+   let funcBody = $f.expressionSequence->evaluateAndDeactivate();
+   let updatedFuncBody = $funcBody->map(e|$e->meta::pure::lineage::analytics::inlineQualifiedProperties(newMap([]->cast(@Pair<VariableExpression, ValueSpecification>), VariableExpression->classPropertyByName('name')->cast(@Property<VariableExpression,String|1>)), $f->openVariableValues(), $extensions));
+   let propertyTrees = $updatedFuncBody->map(e|$e->buildMultiLevelPropertyTrees($modelToModelMappings, $extensions));
+
+   let combinedTrees = if( $propertyTrees->size()>1,|$propertyTrees->first()->toOne()->findAndAddChildrenAtTheEnd([],$propertyTrees->tail()),|$propertyTrees->toOne());
+
+   let reprocessedFuncBody = if($modelToModelMappings->isEmpty() && $mappings->size() == 1,
+                                |$updatedFuncBody,
+                                |$updatedFuncBody->map(e|$e->cast(@FunctionExpression)->meta::pure::mapping::modelToModel::chain::allReprocess([], $modelToModelMappings, $extensions, noDebug()).res));
+
+   let vars = $f->functionType().parameters->evaluateAndDeactivate()->map(p| pair($p.name, ^List<PlanVarPlaceHolder>(values = ^PlanVarPlaceHolder(name=$p.name, genericType = $p.genericType, multiplicity=$p.multiplicity))));
+   let classLineageMapping = if($modelToModelMappings->isEmpty() && $mappings->size() == 1, | $sourceMapping, | $modelToModelMappings);
+   ^FunctionAnalytics
+   (
+      databaseLineage = if($config.databaseLineage, |$f->toFlowDatabase($sourceMapping, $combinedTrees, $r,$extensions)->toGraph(), |^Graph()),
+      classLineage = if($config.classLineage, |$f->toFlowClass($combinedTrees, $classLineageMapping)->toGraph(), |^Graph()),
+      functionTrees = $combinedTrees,
+      relationTree = if($config.relationTree, |if($f->functionReturnType().rawType->toOne()->_subTypeOf(TabularDataSet) && $r->isNotEmpty() && $modelToModelMappings->isEmpty(),
+                                                    | scanRelations(^LambdaFunction<{->Any[*]}>(expressionSequence = $funcBody), $sourceMapping, $r->toOne(), $vars, noDebug(), $extensions),
+                                                    | scanRelations($combinedTrees->last()->toOne(), $sourceMapping)), |^RelationTree()),
+      reportLineage = if($config.reportLineage, |buildReportLineage($reprocessedFuncBody->last()->toOne(), $sourceMapping,$vars), |^ReportLineage()),
+      propertyLineage=^PropertyLineageReport()
+
+   );
+}
+
+
+function meta::analytics::lineage::computeLineage(f:FunctionDefinition<Any>[1], m:Mapping[0..1], r:Runtime[0..1], extensions:meta::pure::extension::Extension[*], config: FunctionAnalyticsConfig[1]):FunctionAnalytics[1]
+{
+
+  let lineageExtensions =  meta::analytics::lineage::getLineageExtension($extensions);
+  let lineageInputFromFuncDef = $f->meta::analytics::lineage::getLineageInputFromFunctionDefinition($extensions);
+
+  let runtimes = $lineageInputFromFuncDef.runtime->concatenate($r)->removeDuplicates();
+  let runtime = if($runtimes->isEmpty(), |[], |$runtimes->at(0)); //TODO: handle more than one runtime, currently runtime from func def takes priority
+
+  let mappingsFromRuntime = if($runtime->isEmpty(), |[], |getMappingsFromRuntime($runtime->toOne()));
+  let mappings = $lineageInputFromFuncDef.mapping->concatenate($m)->concatenate($mappingsFromRuntime)->removeDuplicates(); //mapping from func def takes priority
+  let funcBody = $lineageInputFromFuncDef.funcBody;
+   let updatedFuncBody = $funcBody->map(e|$e->meta::pure::lineage::analytics::inlineQualifiedProperties(newMap([]->cast(@Pair<VariableExpression, ValueSpecification>), VariableExpression->classPropertyByName('name')->cast(@Property<VariableExpression,String|1>)), $f->openVariableValues(), $extensions));
+
+  let modelToModelMappings = $mappings->init();
+  let sourceMapping = if($mappings->isEmpty(),
+                          | [],
+                          | $mappings->last()->toOne()
+                        );
+  let reprocessedFuncBody = if($modelToModelMappings->isEmpty() && ($mappings->size() <= 1),
+                                |$updatedFuncBody,
+                                |$updatedFuncBody->map(e|$e->cast(@FunctionExpression)->meta::pure::mapping::modelToModel::chain::allReprocess([], $modelToModelMappings, $extensions, noDebug()).res));
+  if(($config.useV2Lineage->isNotEmpty() && $config.useV2Lineage->toOne()) || ($updatedFuncBody->last()->toOne().genericType.rawType->isNotEmpty() &&  ($updatedFuncBody->last()->toOne().genericType.rawType->toOne() == meta::pure::metamodel::relation::Relation || $updatedFuncBody->last()->toOne().genericType.rawType->toOne()->subTypeOf(meta::pure::metamodel::relation::RelationElementAccessor)) ) ,
+      | let mergedMapping = if($mappings->isNotEmpty(),|$mappings->toOneMany()->meta::pure::mapping::mergeMappings(),|[] );
+        let propLineage =  meta::analytics::lineage::property::buildPropertyLineageReport($updatedFuncBody->last()->toOne(), 'Root', ^meta::analytics::lineage::property::scanner::ScannerState(vars=$f->openVariableValues(), mapping=$mergedMapping,extensions=$extensions), $lineageExtensions);
+         let propReport = $propLineage->scannerToPropertyReport();
+          ^FunctionAnalytics
+          (
+              databaseLineage = if($config.databaseLineage,| $propLineage->meta::analytics::lineage::property::toGraphFromPropertyLineage($f, $lineageExtensions),|^Graph()),
+              classLineage = ^Graph(),
+              functionTrees = ^PropertyPathTree(display='root', value='root'),  // Assuming that in the simple case, there are no model joins and hence no property trees
+              relationTree = ^RelationTree(),
+              reportLineage =if($config.reportLineage,| buildReportLineage($propReport),|^ReportLineage()),
+              propertyLineage = $propReport
+
+          );,
+
+
+      |
+          let propertyTrees = $updatedFuncBody->map(e|$e->buildMultiLevelPropertyTrees($modelToModelMappings, $extensions));
+
+          let combinedTrees = if( $propertyTrees->size()>1,|$propertyTrees->first()->toOne()->findAndAddChildrenAtTheEnd([],$propertyTrees->tail()),|$propertyTrees->toOne());
+          let vars = $f->functionType().parameters->evaluateAndDeactivate()->map(p| pair($p.name, ^List<PlanVarPlaceHolder>(values = ^PlanVarPlaceHolder(name=$p.name, genericType = $p.genericType, multiplicity=$p.multiplicity))));
+          let classLineageMapping = if($modelToModelMappings->isEmpty() && $mappings->size() == 1, | $sourceMapping, | $modelToModelMappings);
+          //if we have lambdas like let x=y we need placeholders for $x else the lineage wont be generated
+          let extraVars = $f.expressionSequence->take($f.expressionSequence->size()-1)->map(e|let placeholderVar = $e->evaluateAndDeactivate()->convertValueSpecificationToPlaceholder();
+                                                                                                if($placeholderVar->isNotEmpty(),|$placeholderVar->first()->toOne(),|[]););
+
+
+         let  relationTree = if($config.relationTree &&  $sourceMapping->isNotEmpty(),
+                                    |if($f->functionReturnType().rawType->toOne()->_subTypeOf(TabularDataSet) && $runtime->isNotEmpty() && $modelToModelMappings->isEmpty(),
+                                        | scanRelations(^LambdaFunction<{->Any[*]}>(expressionSequence = $f->meta::pure::router::preeval::preval($extensions->concatenate(lineagePreEvalExtension())).expressionSequence->evaluateAndDeactivate()), $sourceMapping->toOne(), $runtime->toOne(), $vars->distinct(), noDebug(), $extensions),
+                                        | scanRelations($propertyTrees->last()->toOne(), $sourceMapping->toOne()));,
+                                    | ^RelationTree() );
+
+          let treeforClass=   if($mappings->size()>1,|$propertyTrees->at(0),|$combinedTrees);
+          ^FunctionAnalytics
+          (
+            databaseLineage = if($config.databaseLineage,| $f->toFlowDatabase2($sourceMapping, $combinedTrees, $runtime,$extensions)->toGraph($lineageExtensions), |^Graph()),
+            classLineage = if($config.classLineage,| $f->toFlowClass($treeforClass, $classLineageMapping)->toGraph($lineageExtensions), |^Graph()) ,
+            functionTrees = $propertyTrees,
+            relationTree = $relationTree,
+            reportLineage = if($config.reportLineage,| buildReportLineage($reprocessedFuncBody->last()->toOne(), $sourceMapping->toOne(), $vars),|^ReportLineage()),
+            propertyLineage=^PropertyLineageReport()
+          );
+  );
+
+}
+
+
+function meta::analytics::lineage::computeLineage(f:FunctionDefinition<Any>[1], m:Mapping[0..1], extensions:meta::pure::extension::Extension[*], config: FunctionAnalyticsConfig[1]):FunctionAnalytics[1]
+{
+   computeLineage($f, $m, [], $extensions, $config);
+}
+
+function meta::analytics::lineage::computeLineage(f:FunctionDefinition<Any>[1], m:Mapping[0..1], r:Runtime[0..1], extensions:meta::pure::extension::Extension[*]):FunctionAnalytics[1]
+{
+   computeLineage($f, $m, $r, $extensions, buildDefaultAnalyticsConfig());
+}
+
+function meta::analytics::lineage::computeLineage(f:FunctionDefinition<Any>[1], m:Mapping[0..1], extensions:meta::pure::extension::Extension[*]):FunctionAnalytics[1]
+{
+   computeLineage($f, $m, [], $extensions, buildDefaultAnalyticsConfig());
+}
+
+function meta::analytics::lineage::buildReportLineage(e:Execute[1]):ReportLineage[1]
+{
+   let project = $e.funcEntryPoint->evaluateAndDeactivate();
+   let mapping = $e.mappingEntryPoint->scanMapping()->at(0);
+   buildReportLineage($e.funcEntryPoint, $mapping);
+}
+
+Class meta::analytics::lineage::ReportColumnsWithState
+{
+   columns: ReportColumn[*];
+   classToSets: Map<Class<Any>, List<InstanceSetImplementation>>[1];
+   idToSet: Map<String, List<SetImplementation>>[1];
+}
+
+Class meta::analytics::lineage::ColumnLineage
+{
+   name: String[1];
+   columns: meta::analytics::lineage::Column[*];
+}
+
+Class meta::analytics::lineage::Column
+{
+   type:String[0..1];
+   name: String[1];
+   table: String[1];
+   schema: String[1];
+   database: String[1];
+}
+
+function meta::analytics::lineage::buildReportLineage(funcBody:ValueSpecification[1], mapping:Mapping[1]):ReportLineage[1]
+{
+    meta::analytics::lineage::buildReportLineage($funcBody, $mapping,[]);
+}
+
+
+function meta::analytics::lineage::buildReportLineage(funcBody:ValueSpecification[1], mapping:Mapping[1], vars:Pair<String, List<Any>>[*]):ReportLineage[1]
+{
+   let varMap =  if($vars->isEmpty(),|^Map<String, List<Any>>(),|$vars->newMap());
+   let project = $funcBody->meta::pure::lineage::scanProject::scanProject($varMap);
+   let groupedProject = $project.columns->groupBy(c| $c.first);
+
+   let colPropertyTreePair = $groupedProject->keys()->map(gp|let propertiesPaths = $groupedProject->get($gp).values->map(c| $c.second.expressionSequence->at(0)->scanProperties(^List<PropertyPathNode>(), [], [], noDebug()))->removeDuplicates();
+                                                pair($gp, $propertiesPaths.result->buildPropertyTree()););
+
+   let result = $colPropertyTreePair->fold({p,state|
+                                            let res= $p.second->scanColumns($mapping, $state.classToSets, $state.idToSet);
+                                            ^ReportColumnsWithState(columns=$state.columns->concatenate(^ReportColumn(name = $p.first, propertyTree = $p.second, columns = $res.colRes.columns->removeDuplicates())),
+                                                         idToSet = $res.idToSet->map(n|$n->keyValues())->newMap(),
+                                                         classToSets = $res.classToSets->map(n|$n->keyValues())->newMap());},
+                                            ^ReportColumnsWithState(idToSet=^Map<String, List<SetImplementation>>(), classToSets=^Map<Class<Any>, List<InstanceSetImplementation>>()));
+
+   ^ReportLineage
+   (
+      columns = $result.columns
+   );
+}
+
+
+
+
+function meta::analytics::lineage::buildReportLineage(p:PropertyLineageReport[1]):ReportLineage[1]
+{
+    //find the up stream ingestion specs on the prop lineage
+    let root = $p.propertyOwner->filter(p|$p->instanceOf(RootQuery));
+     let result =  $root->last()->cast(@PropertyOwnerNode).properties->map( col   |   ^ReportColumn(name = $col.name->toOne(), propertyTree = $col->buildRelationAccessorPropertyTreeLineageColumn(), lineageProperty = $col , leafProperty= $col->getLeafSourceProperties()));
+     ^ReportLineage
+  (
+      columns = $result
+   );
+
+}
+
+function meta::analytics::lineage::buildReportLineage(funcBody:ValueSpecification[1],  extensions:Extension[*]):ReportLineage[1]
+{
+    let lineageext  = $extensions->meta::analytics::lineage::getLineageExtension();
+    let relationColumns  = $funcBody->scanBuildPropertyLineage(^meta::analytics::lineage::property::scanner::ScannerState(vars=^Map<String, List<Any>>()),$lineageext);
+    let result = $relationColumns.lineageColumn->map( col   |   ^ReportColumn(name = $col.name->toOne(), propertyTree = $col->buildRelationAccessorPropertyTreeLineageColumn(), lineageProperty = $col));
+
+   ^ReportLineage
+   (
+      columns = $result
+   );
+}
+
+function meta::analytics::lineage::convertValueSpecificationToPlaceholder(v:ValueSpecification[1]):Pair<String,List<PlanVarPlaceHolder>>[*]
+{
+  $v->match([
+    s:SimpleFunctionExpression[1]|if($s.func == letFunction_String_1__T_m__T_m_ ,
+                                    |let variableName =  $s.parametersValues->at(0)->cast(@InstanceValue).values->first()->toOne()->cast(@String);
+                                     pair($variableName , ^List<PlanVarPlaceHolder>(values = ^PlanVarPlaceHolder(name=$variableName, genericType = $s.genericType, multiplicity=$s.multiplicity))); ,
+                                    | []),
+
+    a:Any[*]| []
+  ]);
+
+}
+
+function meta::analytics::lineage::buildServiceLineage(funcBody:ValueSpecification[1], mapping:Mapping[1], vars:Map<String, List<Any>>[1]):ServiceLineage[1]
+{
+   let project = $funcBody->meta::pure::lineage::scanProject::scanProject($vars);
+   let groupedProject = $project.columns->groupBy(c| $c.first);
+
+   let colPropertyTreePair = $groupedProject->keys()->map(gp|let propertiesPaths = $groupedProject->get($gp).values->map(c| $c.second.expressionSequence->at(0)->scanProperties(^List<PropertyPathNode>(), [], [], noDebug()))->removeDuplicates();
+                                                pair($gp, $propertiesPaths.result->buildPropertyTree()););
+
+   let result = $colPropertyTreePair->fold({p, lineage|
+                                            let res= $p.second->enrichPropertyPathTreeWithDataSetMapping($mapping);
+                                            ^ServiceLineage(columns=$lineage.columns->concatenate(^ServiceColumn(serviceColumn = $p.first, dataSetMappingEnrichedPropertyTree = $res->removeDuplicates()->toOne())));},
+                                            ^ServiceLineage(columns=[]));
+}
+
+function meta::analytics::lineage::asString(sl:ServiceLineage[1], space:String[1]):String[1]
+{
+  $sl.columns->fold({c, lst|$lst + $space + '{' + $space + ' serviceColumn: ' + $c.serviceColumn + $space + ' dataSetMappingEnrichedPropertyTree: ' + $c.dataSetMappingEnrichedPropertyTree->asString($space + '       ') + $space + '}'}, '');
+}
+
+function meta::analytics::lineage::asString(r:ReportLineage[1], space:String[1]):String[1]
+{
+  $r.columns->fold({c, lst|$lst + $space + '{' + $space + ' column: ' + $c.name + $space + ' columns: ' + $c.columns.column->asString($space + '       ') + $space + ' propertyTree: ' + $c.propertyTree->meta::pure::lineage::scanProperties::propertyTree::printTree($space + '       ') + $space + '}'}, '');
+}
+
+function meta::analytics::lineage::flowDatabase::toFlowDatabase(f:ConcreteFunctionDefinition<Any>[1]):Flow[1]
+{
+   let executes = $f->scanExecutes();
+   let propertyTree = $executes->buildPropertyTree();
+   $f->toFlowDatabase($executes->map(e|$e.mappingEntryPoint->scanMapping()), $propertyTree);
+}
+
+function meta::analytics::lineage::flowDatabase::toFlowDatabase(f:FunctionDefinition<Any>[1], mappings:Mapping[*], propertyTree:PropertyPathTree[1]):Flow[1]
+{
+   meta::analytics::lineage::flowDatabase::toFlowDatabase($f, $mappings, $propertyTree, [],[]);
+}
+
+function meta::analytics::lineage::flowDatabase::toFlowStore(f:FunctionDefinition<Any>[1], tables:NamedRelation[*]):Flow[1]
+{
+  let dbs = $tables->map(r|$r->schema()).database->removeDuplicates();
+  let maturityTests = maturityTests();
+  ^Flow(
+    functions = if($tables->size() == 0 && $dbs->size() == 0, | [], | $f),
+    databases = $dbs,
+    tables = $tables->cast(@NamedRelation),
+    links = $tables->map(t|let db = $t->map(r|$r->schema()).database->toOne();
+                            let tbNode = ^NamedRelationNode(relation=$t->cast(@NamedRelation));
+                            let fNode = ^FunctionNode(func=$f);
+                            let dbNode = ^DatabaseNode(db=$db);
+                            [
+                              ^FlowEdge(source=$tbNode, target=$fNode, lineageMaturity=maturity($tbNode, $fNode, $maturityTests)),
+                              ^FlowEdge(source=$dbNode, target=$tbNode, lineageMaturity=maturity($dbNode, $tbNode, $maturityTests))
+                            ];
+                    )
+  );
+}
+
+
+ function  meta::analytics::lineage::relationAccessorToFlow(r:RelationElementAccessor<Any>[1],function:FunctionDefinition<Any>[1], extension:LineageExtension[*]):meta::analytics::lineage::flow::Flow[1]
+{
+  $r->match(  $extension.accessorToFlow->map(a|$a->eval($r,$function,$extension))->concatenate(
+            r:RelationElementAccessor<Any>[1] |    toFlowStore($function, $r.sourceElement->cast(@NamedRelation)->distinct())
+            )->toOneMany());
+
+}
+
+ function  meta::analytics::lineage::relationAccessorToFlowFromPropertyLineage(r:PropertyLineageReport[1] , function:FunctionDefinition<Any>[1], extension:LineageExtension[*]):meta::analytics::lineage::flow::Flow[1]
+{
+ let result =  $r.propertyOwner->map(o|$o->match(  [//r:RelationalPropertyOwner[1]| toFlowStore( $function, $r.namedRelation),
+                                                    r:RootQuery[1] | ^Flow(),
+                                                    q:meta::analytics::lineage::property::Query[1] |^Flow(),
+                                                    m:MappedSetOwner[1] | ^Flow(),
+                                                    m:MappedClassOwner[1]| ^Flow(),
+                                                    a:Any[1] | ^Flow()
+                                               ])->cast(@Flow))->merge();
+
+}
+
+
+
+
+
+function meta::analytics::lineage::flowDatabase::toFlowDatabase(f:FunctionDefinition<Any>[1], mappings:Mapping[*], propertyTree:PropertyPathTree[1], runtime:Runtime[0..1], extension:Extension[*]):Flow[1]
+{
+   let databaseConnection = if($runtime->isNotEmpty(),
+                          | let connections = $runtime->toOne().connectionStores.connection->filter(c | $c->instanceOf(meta::external::store::relational::runtime::DatabaseConnection));
+                            if($connections->size() == 1,
+                               | $connections->toOne()->cast(@meta::external::store::relational::runtime::DatabaseConnection),
+                               | []);,
+                          | []);
+
+   $mappings->map(m|
+         let tables = $propertyTree->toFlowDatabase($m, $runtime, [], false, [],$extension)->cast(@NamedRelation)->removeDuplicates();
+         let dbs = $tables->map(r|$r->schema()).database->removeDuplicates();
+         let maturityTests = maturityTests();
+         ^Flow(
+            functions = if($tables->size() == 0 && $dbs->size() == 0, | [], | $f),
+            databases = $dbs,
+            tables = $tables->cast(@NamedRelation),
+            links = $tables->map(t|let db = $t->map(r|$r->schema()).database->toOne();
+                                   let tbNode = ^NamedRelationNode(relation=$t->cast(@NamedRelation));
+                                   let fNode = ^FunctionNode(func=$f);
+                                   let dbNode = ^DatabaseNode(db=$db);
+                                   [
+                                     ^FlowEdge(source=$tbNode, target=$fNode, lineageMaturity=maturity($tbNode, $fNode, $maturityTests)),
+                                     ^FlowEdge(source=$dbNode, target=$tbNode, lineageMaturity=maturity($dbNode, $tbNode, $maturityTests))
+                                   ];
+                           )
+         );
+   )->merge();
+}
+function meta::analytics::lineage::flowDatabase::toFlowDatabase(p:PropertyPathTree[1], m:Mapping[1], runtime:Runtime[0..1], sets:SetImplementation[*], disregardClass:Boolean[1], extraChildren:PropertyPathTree[*], extensions:Extension[*]):NamedRelation[*]
+{
+    meta::analytics::lineage::flowDatabase::toFlowStore($p,$m,[],$sets,$disregardClass,$extraChildren,$extensions)->filter(f|$f->instanceOf(FlowRelationalStore))->cast(@FlowRelationalStore).relation;
+
+}
+
+
+function meta::analytics::lineage::flowDatabase::toFlowDatabase2(f:FunctionDefinition<Any>[1], mappings:Mapping[*], propertyTree:PropertyPathTree[1], runtime:Runtime[0..1], extensions:Extension[*]):Flow[1]
+{
+   let databaseConnection = if($runtime->isNotEmpty(),
+                          | let connections = $runtime->toOne().connectionStores.connection->filter(c | $c->instanceOf(meta::external::store::relational::runtime::DatabaseConnection));
+                            if($connections->size() == 1,
+                               | $connections->toOne()->cast(@meta::external::store::relational::runtime::DatabaseConnection),
+                               | []);,
+                          | []);
+   $mappings->map(m| let flowDB =  $propertyTree->toFlowStore($m, $runtime, [], false, [],$extensions);
+                       if($flowDB->isEmpty(),|^Flow(  functions = $f ),
+
+                        |  let ext = $extensions->meta::analytics::lineage::getLineageExtension();
+                           $flowDB->map(d| $d->match(
+                             [ r:FlowRelationalStore[1]| let tables = $r.relation->removeDuplicates();
+                                                              let dbs = $tables->map(r|$r->schema()).database->removeDuplicates();
+                                                              let maturityTests = maturityTests();
+                                                                        ^Flow(
+                                                                            functions = $f,
+                                                                            databases = $dbs,
+                                                                            tables = $tables->cast(@NamedRelation),
+                                                                            links = $tables->map(t|let db = $t->map(r|$r->schema()).database->toOne();
+                                                                                                  let tbNode = ^NamedRelationNode(relation=$t->cast(@NamedRelation));
+                                                                                                  let fNode = ^FunctionNode(func=$f);
+                                                                                                  let dbNode = ^DatabaseNode(db=$db);
+                                                                                                  [
+                                                                                                    ^FlowEdge(source=$tbNode, target=$fNode, lineageMaturity=maturity($tbNode, $fNode, $maturityTests)),
+                                                                                                    ^FlowEdge(source=$dbNode, target=$tbNode, lineageMaturity=maturity($dbNode, $tbNode, $maturityTests))
+                                                                                                  ];
+                                                                                          )
+                                                                        );
+                            ]->concatenate($ext.storetoFlow->map(s|$s->eval($f,$runtime)))->toOneMany()));
+
+    )
+  ;)->merge();
+}
+
+
+Class meta::analytics::lineage::LineageExtension extends ModuleExtension
+[
+  $this.module == 'lineage'
+]
+{
+    storetoFlow:  Function<{FunctionDefinition<Any>[1], Runtime[0..1]->Function<{Nil[1]->Flow[*]}>[*]}>[0..1];
+    mappingToStore: Function<{PropertyMapping[1], SetImplementation[1] -> Function<{Nil[1] -> FlowStore[1]}>[*]}>[0..1];
+    accessorToFlow:  Function<{ RelationElementAccessor<Any>[1],FunctionDefinition<Any>[1],LineageExtension[*] -> Function<{Nil[1] -> Flow[1]}>[*]}>[0..1];
+    accessorToColumn:  Function<{meta::pure::metamodel::relation::Column<Nil,Any|*>[1], RelationElementAccessor<Any>[1] -> Function<{Nil[1] -> meta::analytics::lineage::Column[1]}>[*]}>[0..1];
+    accessorToLineageProperty:  Function<{meta::pure::metamodel::relation::Column<Nil,Any|*>[1], LineageExtension[*] -> Function<{Nil[1] -> meta::analytics::lineage::property::LineageProperty[1]}>[*]}>[0..1];
+    buildPropertyReport:Function<{ meta::analytics::lineage::property::scanner::ScannerState[1], LineageExtension[*] -> Function<{Nil[1] -> meta::analytics::lineage::property::scanner::ScannerState[1]}>[*]}>[0..1];
+    propertyReportToGraphNode:Function<{ -> Function<{Nil[1] -> meta::pure::lineage::graph::NodeData[1]}>[*]}>[0..1];
+    graphID:  Function<{->Function<{Nil[1]->String[1]}>[*]}>[0..1];
+    buildMappingNode: Function<{meta::analytics::lineage::property::scanner::ScannerState[1], LineageExtension[*]->  meta::analytics::lineage::property::scanner::ScannerState[1]}>[0..1];
+
+}
+function meta::analytics::lineage::getLineageExtension(extension:Extension[*]):LineageExtension[*]
+{
+      $extension.moduleExtension('lineage')->filter(f|$f->instanceOf(LineageExtension))->cast(@LineageExtension);
+}
+
+
+
+
+
+
+
+
+function meta::analytics::lineage::flowDatabase::toFlowStore(p:PropertyPathTree[1], m:Mapping[1], runtime:Runtime[0..1], sets:SetImplementation[*], disregardClass:Boolean[1], extraChildren:PropertyPathTree[*], extensions:Extension[*]):meta::analytics::lineage::flowDatabase::FlowStore[*]
+{
+
+    $p.value->match([
+                     pr:PropertyPathNode[1]|
+                          let possiblePropertyTargetClasses = $p.children.value->map(vv|$vv->match([
+                             v:PropertyPathNode[1]|$v.class,
+                             o:Any[1]|[];
+                          ]))->removeDuplicates();
+                          let wsets = $sets->filter(s|$s->instanceOf(PropertyMappingsImplementation))->cast(@PropertyMappingsImplementation);
+                          $pr.property->match([
+                             sp:Property<Nil,Any|*>[1]|let propertyMappings = $wsets->map(s|$s->_propertyMappingsByPropertyName($pr.property.name->toOne());)->filter(m|$m.property.owner->equal($pr.property.owner));
+                                                       let isDataTypeProperty = !$pr.property.genericType.rawType->isEmpty() && $pr.property.genericType.rawType->toOne()->instanceOf(DataType);
+                                                       if ($isDataTypeProperty,
+                                                         |  let extension =   $extensions->meta::analytics::lineage::getLineageExtension();
+                                                            $propertyMappings->map(pm | let fns = $extension.mappingToStore->map(s|$s->eval($pm,$sets))->concatenate([
+                                                                                        rpm: RelationalPropertyMapping[1] |^FlowRelationalStore(relation=$rpm->meta::analytics::lineage::flowDatabase::getTables()->runMappersOnTables($runtime )),
+                                                                                        ppm: PurePropertyMapping[1] | [],
+                                                                                        agr: meta::pure::mapping::aggregationAware::AggregationAwarePropertyMapping[1] | ^FlowRelationalStore(relation=meta::pure::router::routing::reprocessAggregationAwarePropertyMapping($agr)->cast(@RelationalPropertyMapping)->meta::analytics::lineage::flowDatabase::getTables());
+                                                                                         ])->toOneMany();
+                                                                                            $pm->match( $fns);
+                                                                               );
+                                                            ,
+                                                         | $propertyMappings->map(pm|processNonDataTypeProperty($p, $pm, $possiblePropertyTargetClasses, $m, $runtime, $extraChildren,$extensions)));
+,
+                             q:QualifiedProperty<Any>[1]|if($q->meta::pure::milestoning::hasGeneratedMilestoningPropertyStereotype(),
+                                                            | let propertyMappings = $wsets->map(s|$s->_propertyMappingsByPropertyName($pr.property.functionName->toOne()+'AllVersions'));
+                                                              $propertyMappings->map(pm|processNonDataTypeProperty($p, $pm, $possiblePropertyTargetClasses, $m, $runtime, $extraChildren,$extensions));,
+                                                            | $p.qualifierSubTree->toOne()->toFlowStore($m, $runtime, $sets, true, $p.children,$extensions));
+                          ]);
+                          ,
+                     cl: Class<Any>[1]|if($disregardClass,
+                                             |meta::analytics::lineage::flowDatabase::manageQualifiers($p.children, $extraChildren)->map(c|$c->toFlowStore($m, $runtime, $sets, false, $extraChildren,$extensions)),
+                                             |meta::analytics::lineage::flowDatabase::manageQualifiers($p.children, $extraChildren)->map(c|$c->toFlowStore($m, $runtime, $m->meta::pure::mapping::rootClassMappingByClass($cl)->last()->meta::pure::router::routing::resolveOperation($m), false, $extraChildren,$extensions));
+                                       );,
+                     a :Any[1]|meta::analytics::lineage::flowDatabase::manageQualifiers($p.children, $extraChildren)->map(c|$c->toFlowStore($m, $runtime, $sets, $disregardClass, $extraChildren,$extensions))
+                   ]);
+}
+
+
+
+
+function meta::analytics::lineage::runMappersOnTables(rel:NamedRelation[*], runtime: Runtime[0..1]):NamedRelation[*]
+{
+   if($runtime->isEmpty(),|$rel,|
+   let connection = $runtime.connectionStores.connection->filter(c|$c->instanceOf(meta::external::store::relational::runtime::DatabaseConnection))->cast(@meta::external::store::relational::runtime::DatabaseConnection);
+   let queryPostProcesor =  $connection->map(dc|$dc.queryPostProcessorsWithParameter).parameters;
+   let mappers = $connection->filter(f|$f->instanceOf(RelationalDatabaseConnection))->cast(@RelationalDatabaseConnection).postProcessors->filter(f|$f->instanceOf(meta::pure::alloy::connections::MapperPostProcessor))->cast(@meta::pure::alloy::connections::MapperPostProcessor).mappers->concatenate($queryPostProcesor);
+   let tableMappers = $mappers->filter(p | $p->instanceOf(meta::relational::postProcessor::TableNameMapper))->cast(@meta::relational::postProcessor::TableNameMapper);
+   let schemaMappers = $mappers->filter(p | $p->instanceOf(meta::relational::postProcessor::SchemaNameMapper))->cast(@meta::relational::postProcessor::SchemaNameMapper);
+   let pureAlloyTableMappers = $mappers->filter(p | $p->instanceOf(meta::pure::alloy::connections::TableNameMapper))->cast(@meta::pure::alloy::connections::TableNameMapper);
+   let pureAlloySchemaMappers = $mappers->filter(p | $p->instanceOf(meta::pure::alloy::connections::SchemaNameMapper))->cast(@meta::pure::alloy::connections::SchemaNameMapper);
+
+   
+    $rel->map(rel|if($rel->instanceOf(Table),
+                  | let t = $rel->cast(@Table); 
+                  if(!$t->isTemporaryTable(),
+                     | let nt = meta::analytics::lineage::processTableMappers($t, $tableMappers, $pureAlloyTableMappers);
+                       if(!$nt->isEmpty(),
+                        | $nt->toOne();,
+                        | let ns = meta::analytics::lineage::processSchemaMappers($t.schema, $schemaMappers, $pureAlloySchemaMappers);
+                        if(!$ns->isEmpty(),|^$t(schema=$ns->toOne());,|$t);
+                       );,
+                     |$t
+                    );,
+                   |$rel); 
+               );
+         
+               
+               );
+
+}
+
+function <<access.private>> meta::analytics::lineage::processTableMappers(t:meta::relational::metamodel::relation::Table[1], tableNameMappers:meta::relational::postProcessor::TableNameMapper[*], pureAlloyTableMappers: meta::pure::alloy::connections::TableNameMapper[*]):meta::relational::metamodel::relation::Table[0..1]
+{
+     $pureAlloyTableMappers->map(m|  
+     
+                                        if($t.name==$m.from && ($m.schema.from->toLower() == $t.schema.name->toLower()),
+                                          | let processedSchema = meta::analytics::lineage::processSchemaMappers($t.schema,[],$m.schema);
+                                            if(!$processedSchema->isEmpty(),|^$t(name=$m.to, schema=$processedSchema->toOne()),|^$t(name=$m.to));
+                                          ,|[]);)->concatenate(
+     $tableNameMappers->map(m| if($t.name==$m.in && ($m.schemaNameMapper.in->toLower() == $t.schema.name->toLower()),| let processedSchema = meta::analytics::lineage::processSchemaMappers($t.schema, $m.schemaNameMapper, []);
+                                                                              if(!$processedSchema->isEmpty(),|^$t(name=$m.out, schema=$processedSchema->toOne()),|^$t(name=$m.out));
+                                                                              ,|[])))->last();
+}
+
+function <<access.private>> meta::analytics::lineage::processSchemaMappers(schema:Schema[1], schemaNameMappers : meta::relational::postProcessor::SchemaNameMapper[*], pureAlloySchemaMappers: meta::pure::alloy::connections::SchemaNameMapper[*]):Schema[0..1]
+{
+    $schemaNameMappers->map(m|if($schema.name == $m.in,| ^$schema(name=$m.out),|[]))->concatenate($pureAlloySchemaMappers->map(m|if($schema.name == $m.from,| ^$schema(name=$m.to),|[])))->last();
+}
+
+
+
+
+
+
+
+function <<access.private>> meta::analytics::lineage::flowDatabase::manageQualifiers(children:PropertyPathTree[*], extraChildren:PropertyPathTree[*]):PropertyPathTree[*]
+{
+   if ($children->isEmpty() ||
+       ($children->size()==1 &&
+        $children->at(0).value->instanceOf(PropertyPathNode) &&
+        $children->at(0).value->cast(@PropertyPathNode).property.name == 'businessDate ') , |$extraChildren->concatenate($children), |$children);
+}
+
+
+Class meta::analytics::lineage::flowDatabase::FlowStore
+{
+
+}
+
+Class meta::analytics::lineage::flowDatabase::FlowRelationalStore extends meta::analytics::lineage::flowDatabase::FlowStore
+{
+  relation:NamedRelation[*];
+}
+
+
+
+
+function <<access.private>> meta::analytics::lineage::flowDatabase::processNonDataTypeProperty(p:PropertyPathTree[1], pm: PropertyMapping[1], possiblePropertyTargetClasses: Class<Any>[*], m:Mapping[1], runtime: Runtime[0..1] ,extraChildren:PropertyPathTree[*], extension:Extension[*]): FlowStore[*]
+{
+   let targetSetImplementationId = $pm->match([
+      i: InlineEmbeddedRelationalInstanceSetImplementation[1]|
+         $m->meta::analytics::lineage::flowDatabase::allSubSetImplementationIds($i.inlineSetImplementationId)->removeDuplicates(),
+      p:PropertyMapping[1]|
+         let targetSiId = $p.targetSetImplementationId;
+         let targetClass = $m->classMappingById($targetSiId).class;
+         if ($targetClass->isNotEmpty() && $possiblePropertyTargetClasses->isNotEmpty() && !$possiblePropertyTargetClasses->exists(c|$targetClass->toOne()->_subTypeOf($c)),
+            | [],
+            | $targetSiId);
+   ]);
+
+   let potentialTablesFromJoin = $pm->match([
+      r:RelationalPropertyMapping[1]|
+         if($targetSetImplementationId->contains($r.targetSetImplementationId),
+            | ^FlowRelationalStore(relation=$r->meta::analytics::lineage::flowDatabase::getTables()),
+            | []),
+      a:Any[1]|[]
+   ]);
+
+   let tablesFromChildren = meta::analytics::lineage::flowDatabase::manageQualifiers($p.children, $extraChildren)
+   ->map(c|$c->toFlowStore($m,$runtime, $targetSetImplementationId->map(id|$m->classMappingById($id)), false, $extraChildren,$extension));
+
+   $potentialTablesFromJoin->concatenate($tablesFromChildren);
+}
+
+
+function meta::analytics::lineage::flowClass::toFlowClass(f:FunctionDefinition<Any>[1], propertyTree:PropertyPathTree[1]):Flow[1]
+{
+   $f->toFlowClass($propertyTree, []);
+}
+
+function meta::analytics::lineage::flowClass::toFlowClass(f:FunctionDefinition<Any>[1], propertyTree:PropertyPathTree[1], mappings:Mapping[*]):Flow[1]
+{
+   let sourceLinks = $propertyTree->toFlowClassOne($f, maturityTests());
+   let endPointClasses = $sourceLinks->map(l|[$l.source, $l.target])->filter(n|$n->instanceOf(ClassNode))->cast(@ClassNode).class->removeDuplicates();
+   let mappingLinks = $endPointClasses->getClassLinksFromMappings($mappings);
+   let links = $sourceLinks->concatenate($mappingLinks);
+   let nodes = $links->map(l|[$l.source, $l.target]);
+   ^Flow(
+      functions = $f,
+      packages = $nodes->filter(n|$n->instanceOf(PackageNode))->cast(@PackageNode).package->removeDuplicates(),
+      classes = $nodes->filter(n|$n->instanceOf(ClassNode))->cast(@ClassNode).class->removeDuplicates(),
+      links = $links->removeDuplicates()
+   );
+}
+
+
+
+function meta::analytics::lineage::getExecutionTables::getExecutionTables(func:FunctionDefinition<Any>[1]):String[*]
+{
+   let executes = $func->scanExecutes();
+   $executes->map( e |  let propertyTree = $e->buildPropertyTree();
+                        let mappings = $e.mappingEntryPoint->toOne()->scanMapping();
+                        $mappings->map(m| $propertyTree->toFlowDatabase($m,[], [], false, [],[])->map(nr|let table = $nr->match([t:Table[1]|$t, v:View[1]|$v->mainTable()]); $table.schema.name+'.'+$table.name;));)->removeDuplicates();
+}
+
+function <<access.private>> meta::analytics::lineage::flowDatabase::getTables(r:RelationalPropertyMapping[1]):NamedRelation[*]
+{
+   $r.relationalOperationElement->meta::analytics::lineage::flowDatabase::getTables();
+}
+
+function <<access.private>> meta::analytics::lineage::flowDatabase::getTables(r:RelationalOperationElement[*]):NamedRelation[*]
+{
+   $r->meta::relational::functions::pureToSqlQuery::extractTableAliasColumns().alias.relationalElement->cast(@NamedRelation)->removeDuplicates()->map(nr|$nr->match([
+      v:View[1]|$v->mainTable()
+                  ->concatenate($v.filter.joinTreeNode.join.operation->meta::analytics::lineage::flowDatabase::getTables())
+                  ->concatenate($v.filter.filter.operation->meta::analytics::lineage::flowDatabase::getTables())
+                  ->concatenate($v.groupBy.columns->meta::analytics::lineage::flowDatabase::getTables())
+                  ->concatenate($v.columnMappings.relationalOperationElement->meta::analytics::lineage::flowDatabase::getTables()),
+      nr:NamedRelation[1]|$nr
+   ]));
+}
+
+function meta::analytics::lineage::flowDatabase::allSubSetImplementationIds(m:Mapping[1], ids: String[*]):String[*]
+{
+   if($ids->isEmpty(), |[], |
+   $ids->concatenate($m->meta::analytics::lineage::flowDatabase::allSubSetImplementationIds($m->classMappings()->filter(si|!$si.superSetImplementationId->isEmpty()&& $ids->contains($si.superSetImplementationId->toOne())).id)));
+}
+
+
+
+function <<access.private>> meta::analytics::lineage::flowClass::toFlowClassOne(p:PropertyPathTree[1], f:FunctionDefinition<Any>[1], maturityTests:Pair<Function<{FlowNode[1],FlowNode[1]->Boolean[1]}>,LineageMaturity>[*]) : FlowEdge[*]
+{
+   $p.value->match([
+                     p:PropertyPathNode[1]|
+                        let propertyNode = ^PropertyNode(property=$p.property);
+                        let classNode = ^ClassNode(class=$p.class);
+                        let functionNode = ^FunctionNode(func=$f);
+                        let packageNode = ^PackageNode(package=$p.class.package->toOne());
+                        [
+                           ^FlowEdge(source=$classNode, target=$functionNode, lineageMaturity=maturity($classNode, $functionNode, $maturityTests)),
+                           ^FlowEdge(source=$packageNode, target=$classNode, lineageMaturity=maturity($packageNode, $classNode, $maturityTests))
+                        ];,
+                     a :Any[1]| [];
+                   ])->concatenate($p.children->map(c|$c->toFlowClassOne($f, $maturityTests)));
+}
+
+function <<access.private>> meta::analytics::lineage::flowClass::getClassLinksFromMapping(endPointClasses: Class<Any>[*], mapping:Mapping[1], maturityTests:Pair<Function<{FlowNode[1],FlowNode[1]->Boolean[1]}>,LineageMaturity>[*]) : Pair<List<Class<Any>>, List<FlowEdge>>[1]
+{
+   $endPointClasses->fold({a,b | if($mapping->_classMappingByClass($a)->isEmpty(),
+                                    |^$b(first=^List<Class<Any>>(values=$b.first.values->concatenate($a)));,
+                                    |let srcClasses = $mapping->_classMappingByClass($a)->filter(si | $si->instanceOf(PureInstanceSetImplementation))->map(psi | $psi->cast(@PureInstanceSetImplementation).srcClass->cast(@Class<Any>))->removeDuplicates();
+                                     let srcClassNodes = $srcClasses->map(sc |^ClassNode(class=$sc));
+                                     let targetClassNode = ^ClassNode(class=$a);
+                                     let srcClassPackageNodes = $srcClasses->map(sc | ^PackageNode(package=$sc.package->toOne()));
+                                     let newEdges = $srcClassNodes->map(scn | ^FlowEdge(source=$scn, target=$targetClassNode, lineageMaturity=maturity($scn, $targetClassNode, $maturityTests)))
+                                                                  ->concatenate($srcClassPackageNodes->zip($srcClassNodes)->map(sc | ^FlowEdge(source=$sc.first, target=$sc.second, lineageMaturity=maturity($sc.first, $sc.second, $maturityTests))));
+                                     ^$b(first=^List<Class<Any>>(values=$b.first.values->concatenate($srcClasses)), second=^List<FlowEdge>(values=$b.second.values->concatenate($newEdges)));)},
+                          ^Pair<List<Class<Any>>, List<FlowEdge>>(first=^List<Class<Any>>(values=[]), second=^List<FlowEdge>(values=[])))
+}
+
+function <<access.private>> meta::analytics::lineage::flowClass::getClassLinksFromMappings(endPointClasses: Class<Any>[*], mappings:Mapping[*]) : FlowEdge[*]
+{
+   if($mappings->isEmpty(),
+      |[],
+      |$mappings->fold({a,b | let res = getClassLinksFromMapping($b.first.values, $a, maturityTests());
+                              ^$b(first = $res.first, second=^List<FlowEdge>(values=$b.second.values->concatenate($res.second.values)));}, ^Pair<List<Class<Any>>, List<FlowEdge>>(first=^List<Class<Any>>(values=$endPointClasses), second=^List<FlowEdge>(values=[]))).second.values;
+
+   );
+}
+
+function meta::analytics::lineage::transformColumns(c: meta::analytics::lineage::ReportLineage[1]): meta::analytics::lineage::ColumnLineage[*]
+{
+  $c.columns->map(e|
+    ^meta::analytics::lineage::ColumnLineage
+    (
+      name = $e.name,
+      columns = $e.columns->map(t|
+        ^meta::analytics::lineage::Column
+        (
+            database = $t.column.owner->match([t:Table[1]|$t.schema.database.name, v:View[1]|$v.schema.database.name])->toOne(),
+            schema = $t.column.owner->match([t:Table[1]|$t.schema.name, v:View[1]|$v.schema.name])->toOne(),
+            table = $t.column.owner->match([t:Table[1]|$t.name, v:View[1]|$v.name])->toOne(),
+            name = $t.column.name
+        )
+      )
+    )
+  );
+}
+
+//testing purpose
+function meta::analytics::lineage::ReportLineageToString(reportLineage:ReportLineage[1]):String[1]
+{
+
+  $reportLineage.columns->map(c |   if($c.lineageProperty->isEmpty(),
+                                          |$c.name  + $c.columns->map(t|$t.column.owner->cast(@Table).name->toOne()+'.'+$t.column.name->toOne()+' <'+$t.context+'>')
+                                                                      ->concatenate($c.accessorColumns->map(c|$c.database+'.'+$c.schema+'.'+$c.table+'.'+$c.name  ))->removeDuplicates()->sort()->makeString(': [', ', ', ']')
+                                        ,| $c.name +  $c.lineageProperty->map(p|$p->lineagePropertyToString(false,'',[]))->sort()->makeString(': [', ', ', ']')
+                                        ))
+
+  ->sort()->joinStrings('[', ', ', ']');
+}
+
+//testing purpose
+function meta::analytics::lineage::printReportLineage(reportLineage:ReportLineage[1],pretty:Boolean[1]):String[1]
+{
+
+  $reportLineage.columns->map(c |   if($c.lineageProperty->isEmpty(),
+                                          |$c.name  + $c.columns->map(t|$t.column.owner->cast(@Table).name->toOne()+'.'+$t.column.name->toOne()+' <'+$t.context+'>')
+                                                                      ->concatenate($c.accessorColumns->map(c|$c.database+'.'+$c.schema+'.'+$c.table+'.'+$c.name  ))->removeDuplicates()->sort()->makeString(': [', ', ', ']')
+                                        ,| $c.name +  $c.lineageProperty->map(p|$p->lineagePropertyToString($pretty,'',[]))->sort()->makeString(': [', ', '+if($pretty,|'\n',|''), ']')
+                                        ))
+
+  ->sort()->joinStrings('[', ', ', ']');
+}
+
+
+function meta::analytics::lineage::assertLineage(databaseLineage:String[*], classLineage:String[*], reportLineage:String[1], functionAnalytics:FunctionAnalytics[1]):Boolean[1]
+{
+  assertSameElements($databaseLineage, $functionAnalytics.databaseLineage.nodes.data.id) && assertSameElements($classLineage, $functionAnalytics.classLineage.nodes.data.id) && assertEquals($reportLineage, printReportLineage($functionAnalytics.reportLineage,false));
+}
+
+

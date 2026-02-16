@@ -1,0 +1,196 @@
+import meta::legend::compiler::match::*;
+
+function meta::legend::compiler::match::generate(pkg: String[1], className: String[1], f:Function<Any>[*]):String[1]
+{
+   let generation = $f->sortBy(f|$f->elementToPath())
+                      ->map(ff|$ff->generateCheck());
+
+   'package %s;\n'->format($pkg) +
+   '\n' +
+   'import org.eclipse.collections.api.block.function.Function;\n' +
+   'import org.eclipse.collections.api.factory.Lists;\n' +
+   'import org.eclipse.collections.api.factory.Maps;\n' +
+   'import org.eclipse.collections.api.factory.Sets;\n' +
+   'import org.eclipse.collections.api.map.MutableMap;\n' +
+   'import org.eclipse.collections.api.set.MutableSet;\n' +
+   'import org.finos.legend.engine.language.pure.compiler.toPureGraph.handlers.FunctionHandlerDispatchBuilderInfo;\n' +
+   'import org.finos.legend.engine.language.pure.compiler.toPureGraph.handlers.Handlers;\n' +
+   'import org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.FunctionType;\n' +
+   'import org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.valuespecification.ValueSpecification;\n' +
+   'import org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.valuespecification.VariableExpression;\n' +
+   'import java.util.Collections;\n' +
+   'import java.util.Map;\n' +
+   'import java.util.List;\n' +
+   '\n' +
+   'class %s\n'->format($className) +
+   '{\n' +
+   '\n' +
+   '\tpublic MutableMap<String, MutableSet<String>> getExtraSubtypesForFunctionMatching()\n'+
+   '\t{\n'+
+   '\t     MutableMap<String, MutableSet<String>> map = Maps.mutable.empty();\n'+
+         $generation.taxo->removeDuplicates({a,b|$a.type == $b.type && $a.covariant == $b.covariant})
+                   ->map(x|if($x.covariant,
+                                            |'map.put("' + varName($x) + '", Sets.mutable.with('+$x.type->concatenate($x.type->_findAllSpecializations())->map(x|'"'+$x.name->toOne()+'"')->joinStrings(',')+'))',
+                                            |'map.put("' + varName($x) + '", Sets.mutable.with('+$x.type->_getAllTypeGeneralisations()->map(x|'"'+$x.name->toOne()+'"')->joinStrings(',')+'))'
+                                       )
+                                    )->joinStrings('\t     ', ';\n\t     ', ';\n') +
+
+   '\t     return map;\n'+
+   '\t}\n'+
+   '\n' +
+   '\tpublic List<Function<Handlers, List<FunctionHandlerDispatchBuilderInfo>>> getExtraFunctionHandlerDispatchBuilderInfoCollectors()\n'+
+   '\t{\n'+
+   '\t     return Collections.singletonList((handlers) -> Lists.mutable.with(\n' +
+   $generation.checkString->map(x|'     '+$x)->joinStrings('\t\t', ',\n\t\t', '\n') +
+   '\t     ));\n' +
+   '\t}\n'+
+   '}';
+}
+
+function <<access.private>> meta::legend::compiler::match::varName(t:TypeTaxo[1]):String[1]
+{
+  if ($t.covariant,|'cov_',|'contra_') +
+  if($t.type->instanceOf(PackageableElement),
+    |if($t.type->cast(@PackageableElement).package->isEmpty(),|'',|$t.type->cast(@PackageableElement).package.name->toOne()+'_'),
+    |''
+  ) +
+  $t.type.name->toOne();
+}
+
+function <<access.private>> meta::legend::compiler::match::generateCheck(f:Function<Any>[1]):CheckResult[1]
+{
+   let fCheck = $f->functionType()->generateOneCheck('ps', true);
+   ^CheckResult
+   (
+      checkString='new FunctionHandlerDispatchBuilderInfo("'+$f->elementToPath()+'", (List<ValueSpecification> ps) -> '+$fCheck.checkString+')',
+      taxo = $fCheck.taxo
+   );
+}
+
+function <<access.private>> meta::legend::compiler::match::generateOneCheck(ftype : FunctionType[1], param:String[1], firstCall:Boolean[1]):CheckResult[1]
+{
+   let parameters = $ftype.parameters->evaluateAndDeactivate();
+
+   let val = ^CheckResult(checkString = if($parameters->isEmpty(),|$param+'.isEmpty()', |$param+'.size() == '+$parameters->size()->toString()));
+
+   let res = $val->concatenate(
+      $parameters->map(
+         p| let typeCheck = $p.genericType->checkType($parameters->indexOf($p), $param, $firstCall);
+            let str = $p.multiplicity->checkMultiplicity($parameters->indexOf($p), $param)->concatenate($typeCheck.checkString);
+            if ($str->isEmpty(),
+              |[],
+              |^CheckResult
+               (
+                  checkString = $str->joinStrings(' && '), // first time parameter check is covariant subsequent ones are not.
+                  taxo = $typeCheck.taxo
+               )
+            );
+      )
+   );
+   ^CheckResult
+   (
+      checkString = $res.checkString->joinStrings(' && '),
+      taxo = $res.taxo
+   );
+}
+
+function <<access.private>> meta::legend::compiler::match::checkMultiplicity(m:Multiplicity[1], offset:Integer[1], param:String[1]):String[0..1]
+{
+   checkMultiplicity($m, $param+'.get('+$offset->toString()+')._multiplicity()');
+}
+
+function <<access.private>> meta::legend::compiler::match::checkMultiplicity(m:Multiplicity[1], str:String[1]):String[0..1]
+{
+   if ($m.lowerBound.value == 1 && $m.upperBound.value == 1,
+       |'handlers.isOne('+$str+')',
+       |if ($m.lowerBound.value == 0 && $m.upperBound.value == 1,
+            | 'handlers.matchZeroOne('+$str+')',
+            | if ($m.lowerBound.value == 1,
+                  |'handlers.matchOneMany('+$str+')',
+                  |[]
+              )
+        )
+    );
+}
+
+
+Class meta::legend::compiler::match::CheckResult
+{
+  checkString : String[1];
+  taxo : TypeTaxo[*];
+}
+
+Class meta::legend::compiler::match::TypeTaxo
+{
+  type : Type[1];
+  covariant : Boolean[1];
+}
+
+function <<access.private>> meta::legend::compiler::match::checkType(m:GenericType[1], offset:Integer[1], param:String[1], b:Boolean[1]):CheckResult[0..1]
+{
+   checkType($m, $param+'.get('+$offset->toString()+')._genericType()', $b);
+}
+
+function <<access.private>> meta::legend::compiler::match::checkType(m:GenericType[1], str:String[1], covariant:Boolean[1]):CheckResult[0..1]
+{
+   [
+      pair(|$m.rawType->isEmpty() || $m.rawType == Enumeration || $m.rawType == Enum, |[]),
+      pair(|$covariant && $m.rawType == Any, |[]),
+      pair(|!$covariant && $m.rawType == Nil, |[]),
+      pair(|$m.rawType == meta::pure::metamodel::function::Function, |let fType = $m.typeArguments->at(0).rawType->cast(@FunctionType)->toOne();
+                                                                      let fReturnType = checkType($fType.returnType, 'ft._returnType()', true);
+                                                                      let checkParams = $fType->generateOneCheck('nps', false);
+                                                                      ^CheckResult
+                                                                      (
+                                                                        checkString = '('+printCheckType($str, 'Nil') + ' || handlers.check(handlers.funcType('+$str+'), (FunctionType ft) ->'+ checkMultiplicity($fType.returnMultiplicity,'ft._returnMultiplicity()')
+                                                                                          ->concatenate($fReturnType.checkString)
+                                                                                          ->concatenate('handlers.check(ft._parameters().toList(), (List<? extends VariableExpression> nps) -> ' + $checkParams.checkString)
+                                                                                          ->joinStrings(' && ') + ')))',
+                                                                        taxo = $fReturnType.taxo->concatenate($checkParams.taxo)
+                                                                      );
+          ),
+      pair(|$covariant && $m.rawType->isNotEmpty(), |let type = $m.rawType->toOne();
+                                                     let typeTaxo = ^TypeTaxo(type=$type, covariant=true);
+                                                     ^CheckResult
+                                                     (
+                                                        checkString = printCheckTypeSet($str, 'handlers.getTaxoMap().get("'+varName($typeTaxo)+'")'),
+                                                        taxo = $typeTaxo
+                                                     );
+          ),
+      pair(|!$covariant && $m.rawType->isNotEmpty(), |let type = $m.rawType->toOne();
+                                                      let typeTaxo = ^TypeTaxo(type=$type, covariant=false);
+                                                      ^CheckResult
+                                                      (
+                                                         checkString = printCheckTypeSet($str , 'handlers.getTaxoMap().get("'+varName($typeTaxo)+'")'),
+                                                         taxo = $typeTaxo
+                                                      );
+          )
+   ]->filter(a|$a.first->eval())->first().second->toOne()->eval();
+}
+
+
+function <<access.private>> meta::legend::compiler::match::printCheckType(s:String[1], s2:String[1]):String[1]
+{
+   '"'+$s2+'".equals('+$s+'._rawType()._name())'
+}
+
+function <<access.private>> meta::legend::compiler::match::printCheckTypeSet(s:String[1], s2:String[1]):String[1]
+{
+   $s2+'.contains('+$s+'._rawType()._name())'
+}
+
+function <<access.private>> meta::legend::compiler::match::_getAllTypeGeneralisations(c : Type[1]) : Type[*]
+{
+      getAllTypeGeneralisations($c)->filter(x|!$x->elementToPath()->contains('::test'));
+}
+
+function <<access.private>> meta::legend::compiler::match::_findAllSpecializations(c : Type[1]) : Type[*]
+{
+      _findAllSpecializationsR($c)->filter(x|!$x->elementToPath()->contains('::test'))->add(Nil);
+}
+
+function <<access.private>> meta::legend::compiler::match::_findAllSpecializationsR(c : Type[1]) : Type[*]
+{
+      let scs = $c.specializations.specific;
+      $scs->concatenate($scs->map(s |$s->_findAllSpecializationsR()))->removeDuplicates();
+}

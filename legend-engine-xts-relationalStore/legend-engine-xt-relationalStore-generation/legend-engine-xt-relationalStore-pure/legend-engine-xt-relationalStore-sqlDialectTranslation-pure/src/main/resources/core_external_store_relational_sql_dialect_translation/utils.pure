@@ -1,0 +1,223 @@
+// Copyright 2024 Goldman Sachs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import meta::relational::metamodel::*;
+import meta::external::query::sql::metamodel::*;
+import meta::external::store::relational::sqlDialectTranslation::*;
+import meta::external::store::relational::sqlDialectTranslation::defaults::*;
+import meta::external::store::relational::sqlDialectTranslation::utils::*;
+import meta::external::query::sql::metamodel::extension::*;
+
+Class meta::external::store::relational::sqlDialectTranslation::tests::utils::TestSetupData
+{
+  tableName: String[1];
+  columns: Pair<String, String>[1..*];
+  data: List<meta::external::query::sql::metamodel::Literal>[1..*];
+  useTempTable: Boolean[1] = true;
+}
+
+Class meta::external::store::relational::sqlDialectTranslation::tests::utils::TestExpectedResult
+{
+  columns:String[1..*];
+  data: List<Any>[*];
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::dataRow(values:Any[*]):List<meta::external::query::sql::metamodel::Literal>[1]
+{
+  list($values->map(v| $v->match([l: meta::external::query::sql::metamodel::Literal[1]| $l, a: Any[1]| literal($a)])));
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::null():Any[1]
+{
+  ^SQLNull();
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::keyword(sqlDialect: SqlDialect[1], keyword: String[1], state: SqlDialectTranslationState[1], config: SqlDialectTranslationConfig[1]): String[1]
+{
+  if($config.formatConfig.upperCaseKeywords, | $keyword->toUpper(), | $keyword)
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::isKeyword(s:String[1], sqlDialect: SqlDialect[1]): Boolean[1]
+{
+  $s->toLower()->in($sqlDialect.keywords->map(k | $k->toLower()))
+}
+
+function meta::external::store::relational::sqlDialectTranslation::defaults::qualifiedName(sqlDialect: SqlDialect[1], qualifiedName: QualifiedName[1], state: SqlDialectTranslationState[1], config: SqlDialectTranslationConfig[1]): String[1]
+{
+  qualifiedName($sqlDialect, $qualifiedName, $config.dbConfig.quoteIdentifiers, $state, $config);
+}
+
+function meta::external::store::relational::sqlDialectTranslation::defaults::qualifiedName(sqlDialect: SqlDialect[1], qualifiedName: QualifiedName[1], shouldQuote: Boolean[1], state: SqlDialectTranslationState[1], config: SqlDialectTranslationConfig[1]): String[1]
+{
+  $qualifiedName.parts->map(p | $sqlDialect->executeIdentifierProcessor($p, $shouldQuote, $state, $config))->joinStrings('.')
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::failWithMessage(message: String[1]): String[1]
+{
+  fail($message); '';
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::executeIfNotEmptyElseReturnEmptyString<T>(collection: T[*], processor:Function<{->String[1]}>[1]): String[1]
+{
+  if ($collection->isNotEmpty(), | $processor->eval(), | '')  
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::differentLogicalBinaryExpressionTypes(e1: meta::external::query::sql::metamodel::Expression[1], e2: meta::external::query::sql::metamodel::Expression[1]): Boolean[1]
+{
+  $e1->match([
+    l1: LogicalBinaryExpression[1] |  $e2->match([
+      l2: LogicalBinaryExpression[1] | $l1.type != $l2.type,
+      a: Any[*] | false
+    ]),
+    a: Any[*] | false
+  ])
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::doubleNegation(e1: meta::external::query::sql::metamodel::Expression[1], e2: meta::external::query::sql::metamodel::Expression[1]): Boolean[1]
+{
+  $e1->instanceOf(NegativeExpression) && $e2->instanceOf(NegativeExpression)
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::isDivideExpr(e: meta::external::query::sql::metamodel::Expression[1]): Boolean[1]
+{
+  isArithmeticExprOfType($e, ArithmeticType.DIVIDE)
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::isSubtractExpr(e: meta::external::query::sql::metamodel::Expression[1]): Boolean[1]
+{
+  isArithmeticExprOfType($e, ArithmeticType.SUBTRACT)
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::isArithmeticExprOfType(e: meta::external::query::sql::metamodel::Expression[1], type: ArithmeticType[1]): Boolean[1]
+{
+  $e->match([
+    a: ArithmeticExpression[1] |  $a.type == $type,
+    a: Any[*] | false
+  ])
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::simpleFunctionCall(name: String[*], arguments: meta::external::query::sql::metamodel::Expression[*]): FunctionCall[1]
+{
+  ^FunctionCall
+  (
+    name = ^QualifiedName(parts = $name),
+    arguments = $arguments,
+    distinct = false
+  )
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::simpleAggFunctionCall(aggFunctionCall:FunctionCall[1], table:String[1], groupByCols:String[*]): Query[1]
+{
+  ^Query(
+    queryBody = ^QuerySpecification(
+      select = ^Select(
+        selectItems = $groupByCols->map(colName|
+            ^SingleColumn(
+              expression = ^QualifiedNameReference(name = ^QualifiedName(parts = $colName))
+            ))->concatenate(
+            ^SingleColumn(
+              expression = $aggFunctionCall,
+              alias = 'result'
+            )
+          )
+      ), 
+      from = ^Table(name = ^QualifiedName(parts = $table)),
+      groupBy = $groupByCols->map(colName| ^QualifiedNameReference(name = ^QualifiedName(parts = $colName))),
+      orderBy = ^SortItem(
+        sortKey = ^QualifiedNameReference(name = ^QualifiedName(parts = 'result')),
+        ordering = SortItemOrdering.ASCENDING, 
+        nullOrdering = SortItemNullOrdering.LAST
+      )
+    )
+  );
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::windowFunctionCall(windowFuncCall:FunctionCall[1], table:String[1], consistentSortKey:String[1]): Query[1]
+{
+  ^Query(
+    queryBody = ^QuerySpecification(
+      select = ^Select(
+        selectItems = [
+          ^AllColumns(),
+          ^SingleColumn(
+            expression = $windowFuncCall,
+            alias = 'result'
+          )
+        ]
+      ),
+      from = ^Table(name = ^QualifiedName(parts = $table)),
+      orderBy = [
+        ^SortItem(
+          sortKey = ^QualifiedNameReference(name = ^QualifiedName(parts = 'result')),
+          ordering = SortItemOrdering.ASCENDING,
+          nullOrdering = SortItemNullOrdering.LAST
+        ),
+        ^SortItem(
+          sortKey = ^QualifiedNameReference(name = ^QualifiedName(parts = $consistentSortKey)),
+          ordering = SortItemOrdering.ASCENDING,
+          nullOrdering = SortItemNullOrdering.LAST
+        )
+      ]
+    )
+  );
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::postTraversalClassTransform(instance: Any[1], transformFunction: Function<{Any[1], KeyValue[*]->Any[*]}>[1]): Any[*]
+{
+  let instanceClass = $instance->type()->cast(@Class<Any>);
+  let allProperties = $instanceClass->hierarchicalAllProperties()->filter(x | $x->instanceOf(Property))->cast(@Property<Nil,Any|*>);
+  let transformedKeyValues = $allProperties->map({p |
+    let propValues = $p->eval($instance);
+    let transformedValues = if (!$p->isPrimitiveValueProperty(),
+      | $propValues->map(v | $v->postTraversalClassTransform($transformFunction)),
+      | $propValues
+    );
+    ^KeyValue(key = $p.name->toOne(), value = $transformedValues);
+  });
+  $transformFunction->eval($instance, $transformedKeyValues);
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::nodeCollector(node: Node[1]): Node[*]
+{
+  postTraversalClassTransform(
+    $node,
+    {node:Any[1], keyValues:KeyValue[*]|
+      let nodes = $keyValues.value->filter(v | $v->forAll(v | $v->instanceOf(Node)))->cast(@Node);
+      if($node->instanceOf(Node), |$node, |[])->concatenate($nodes);
+    }
+  )->cast(@Node);
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::cast(expression: meta::external::query::sql::metamodel::Expression[1], typeName: String[1]): Cast[1]
+{
+  ^Cast
+  (
+    expression = $expression,
+    type = ^ColumnType(name = $typeName)
+  )
+}
+
+function meta::external::store::relational::sqlDialectTranslation::utils::literal(a: Any[1]): meta::external::query::sql::metamodel::Literal[1]
+{
+  $a->match([
+    i: Integer[1]|    ^IntegerLiteral(value = $i),
+    i: Float[1]|      ^DoubleLiteral(value = $i),
+    s: String[1]|     ^StringLiteral(value = $s),
+    b: Boolean[1]|    ^BooleanLiteral(value = $b),
+    s: StrictDate[1]| ^DateLiteral(value = $s),
+    d: DateTime[1]|   ^TimestampLiteral(value = $d),
+    d: Date[1]|       ^PartialDateLiteral(value = $d),
+    d: Decimal[1]|    ^DecimalLiteral(value = $d)
+  ]);
+}

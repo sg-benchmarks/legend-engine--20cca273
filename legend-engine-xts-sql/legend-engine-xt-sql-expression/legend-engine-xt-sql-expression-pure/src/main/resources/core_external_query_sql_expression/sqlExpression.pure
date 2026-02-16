@@ -1,0 +1,8 @@
+import meta::external::query::sql::metamodel::*;
+
+Class meta::external::query::sql::expression::SQLExpression<T> extends meta::pure::metamodel::relation::Relation<T>
+{
+    sqlString: String[1];
+    linkedStatement : Statement[1];     // Managed by the compiler. Replace TableFunction with 'linked' table functions.
+    pureFunction: Function<Any>[1];
+}

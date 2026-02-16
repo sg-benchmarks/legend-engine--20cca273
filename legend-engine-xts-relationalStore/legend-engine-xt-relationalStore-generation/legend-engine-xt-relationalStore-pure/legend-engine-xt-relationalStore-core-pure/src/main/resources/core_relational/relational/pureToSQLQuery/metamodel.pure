@@ -1,0 +1,118 @@
+import meta::relational::metamodel::*;
+import meta::relational::metamodel::relation::*;
+import meta::pure::router::clustering::*;
+import meta::relational::functions::pureToSqlQuery::metamodel::*;
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::VarPlaceHolder extends RelationalOperationElement
+{
+   name : String[1];
+   propertyPath : Property<Nil,Any|*>[*];
+   type: Type[1];
+   multiplicity: Multiplicity [0..1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::VarSetPlaceHolder extends TdsSelectSqlQuery
+{
+   varName:String[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::VarCrossSetPlaceHolder extends Table
+{
+   varName:String[1];
+   crossSetImplementation: CrossSetImplementation[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::SemiStructuredArrayFlattenRelation extends Relation
+{
+   navigation: RelationalOperationElement[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::FreeMarkerOperationHolder extends RelationalOperationElement
+[
+   parameterType : $this.parameters->forAll(param| $param->instanceOf(Literal) || $param->instanceOf(meta::relational::functions::pureToSqlQuery::metamodel::FreeMarkerOperationHolder) || $param->instanceOf(DynaFunction))
+]
+{
+   name : String[1];
+   parameters : RelationalOperationElement[*];
+}
+
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::TableFunctionParamPlaceHolder extends RelationalOperationElement
+{
+  var: VarPlaceHolder[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::ProcedureVariablePlaceHolder extends RelationalOperationElement
+{
+  var: VarPlaceHolder[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::BatchFilterQueryIsolation extends meta::relational::metamodel::operation::Operation
+{
+  op: SelectSQLQuery[1];
+}
+
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::RelationFunctionColumn extends Column
+{
+  column: meta::pure::metamodel::relation::Column<Nil,Any|*>[1];
+}
+
+Class meta::relational::functions::pureToSqlQuery::metamodel::RelationFunction extends Relation
+{
+  owner: meta::pure::mapping::relation::RelationFunctionInstanceSetImplementation[1];
+}
+
+Class meta::relational::metamodel::TableAliasColumnName extends meta::relational::metamodel::RelationalOperationElement
+{
+   alias : TableAlias[1];
+   columnName : String[1];
+}
+
+Class meta::relational::metamodel::RelationalLambdaParameter extends meta::relational::metamodel::RelationalOperationElement
+{
+    name: String[1];
+    value: RelationalOperationElement[1];
+    type: meta::relational::metamodel::datatype::DataType[1];
+}
+
+Class <<typemodifiers.abstract>> meta::relational::metamodel::RelationalLambda extends meta::relational::metamodel::RelationalOperationElement
+{
+   parameters: RelationalLambdaParameter[*];
+   body: RelationalOperationElement[1];
+}
+
+Class meta::relational::metamodel::FoldRelationalLambda extends meta::relational::metamodel::RelationalLambda
+[
+  paramCount: $this.parameters->size() == 2
+]
+{
+
+}
+
+Class meta::relational::metamodel::MapRelationalLambda extends meta::relational::metamodel::RelationalLambda
+[
+  paramCount: $this.parameters->size() == 1
+]
+{
+
+}
+
+Class meta::relational::metamodel::FilterRelationalLambda extends meta::relational::metamodel::RelationalLambda
+[
+  paramCount: $this.parameters->size() == 1
+]
+{
+
+}
+
+Class meta::relational::metamodel::datatype::TypedSemiStructured extends meta::relational::metamodel::datatype::SemiStructured
+{
+  typeName : String[0..1];
+  typeLookup : Pair<String, Class<Any>>[*];
+}
+
+Class meta::relational::metamodel::StaticPivot extends meta::relational::metamodel::Pivot
+{
+  values : meta::relational::metamodel::Literal[1..*];
+}

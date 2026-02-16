@@ -1,0 +1,651 @@
+import meta::relational::functions::pureToSqlQuery::metamodel::*;
+import meta::relational::metamodel::join::*;
+import meta::relational::functions::sqlQueryToString::duckDB::*;
+import meta::relational::functions::sqlQueryToString::default::*;
+import meta::relational::functions::sqlQueryToString::*;
+import meta::relational::metamodel::operation::*;
+import meta::relational::metamodel::relation::*;
+import meta::relational::metamodel::*;
+import meta::external::store::relational::runtime::*;
+import meta::relational::runtime::*;
+import meta::pure::extension::*;
+import meta::relational::extension::*;
+import meta::relational::functions::typeConversion::duckDB::*;
+
+function <<db.ExtensionLoader>> meta::relational::functions::sqlQueryToString::duckDB::dbExtensionLoaderForDuckDB():DbExtensionLoader[1]
+{
+  ^DbExtensionLoader(dbType = DatabaseType.DuckDB, loader = createDbExtensionForDuckDB__DbExtension_1_);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::createDbExtensionForDuckDB():DbExtension[1]
+{
+   let reservedWords = duckDBReservedWords()->map(kv|$kv->toLower());
+   let literalProcessors = getDefaultLiteralProcessors()->putAll(getLiteralProcessorsForDuckDB());
+   let literalProcessor = {type:Type[1]| $literalProcessors->get(if($type->instanceOf(Enumeration), | Enum, | $type))->toOne()};
+   let dynaFuncDispatch = getDynaFunctionToSqlDefault($literalProcessor)->groupBy(d| $d.funcName)->putAll(
+                              getDynaFunctionToSqlForDuckDB()->groupBy(d| $d.funcName))->getDynaFunctionDispatcher();
+
+   ^DbExtension(
+      isBooleanLiteralSupported = true,
+      isDbReservedIdentifier = {str:String[1]| $str->toLower()->in($reservedWords); },                                          // check case insensitive
+      windowColumnProcessor = processWindowColumnForDuckDB_WindowColumn_1__SqlGenerationContext_1__String_1_,
+      joinStringsProcessor = processJoinStringsOperationForDuckDB_JoinStrings_1__SqlGenerationContext_1__String_1_,
+      literalProcessor = $literalProcessor,
+      joinProcessor = meta::relational::functions::sqlQueryToString::duckDB::processJoinForDuckDB_JoinTreeNode_1__DbConfig_1__Format_1__Extension_MANY__String_1_,
+      semiStructuredElementProcessor = processSemiStructuredElementForDuckDB_RelationalOperationElement_1__SqlGenerationContext_1__String_1_,
+      tableFunctionParamProcessor = processTableFunctionParamPlaceHolder_RelationalOperationElement_1__SqlGenerationContext_1__String_1_,
+      tabularFunctionProcessor = meta::relational::functions::sqlQueryToString::duckDB::tabularFunctionProcessor_String_1__String_1__FunctionParameter_MANY__String_1_,
+      selectSQLQueryProcessor = processSelectSQLQueryForDuckDB_SelectSQLQuery_1__SqlGenerationContext_1__Boolean_1__String_1_,
+      lateralJoinProcessor = processJoinTreeNodeWithLateralJoinForDuckDB_JoinTreeNode_1__DbConfig_1__Format_1__Extension_MANY__String_1_,
+      commonTableExpressionsProcessor = processCommonTableExpressionsProcessorDefault_CommonTableExpression_MANY__SqlGenerationContext_1__Boolean_1__String_1_,
+      columnNameToIdentifier = columnNameToIdentifierForDuckDB_String_1__DbConfig_1__String_1_,
+      identifierProcessor = processIdentifierWithDoubleQuotes_String_1__DbConfig_1__String_1_,
+      commitQueryProcessor = processCommitQueryForDuckDB_CommitQuery_1__SqlGenerationContext_1__String_1_,
+      dynaFuncDispatch = $dynaFuncDispatch,
+      ddlCommandsTranslator = getDDLCommandsTranslator(),
+      dataTypeToSqlText = dataTypeToSqlTextDuckDB_DataType_1__String_1_,
+      pureTypeToDatabaseTypeConverter = convert_GenericType_1__DataType_1_,
+      buildDummyConnection = meta::relational::functions::sqlQueryToString::duckDB::buildDummyConnection__RelationalDatabaseConnection_1_,
+      lambdaParameterProcessor = buildLambdaParameter_RelationalLambdaParameter_1__SqlGenerationContext_1__String_1_,
+      lambdaProcessor = buildLambda_RelationalLambda_1__SqlGenerationContext_1__String_1_
+   );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processCommitQueryForDuckDB(b:CommitQuery[1], s: SqlGenerationContext[1]):String[1]
+{
+  'COMMIT;';
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::tabularFunctionProcessor(schema:String[1], functionName: String[1], params: FunctionParameter[*]):String[1]
+{
+   if($schema=='', | $functionName,| $schema+'.'+$functionName) + '('+ $params->map(p|$p.name)->joinStrings(', ')+ ')';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processJoinForDuckDB(j:JoinTreeNode[1], dbConfig : DbConfig[1], format:Format[1], extensions:Extension[*]):String[1]
+{
+    $j.join->match(
+      [
+        join : AsOfJoin[1] | 'asof left join ' + $j.alias->map(a|^$a(name = '"' + $a.name + '"'))->toOne()->processOperation($dbConfig, $format->indent(), $extensions) +
+                             $format.separator() +
+                             'on (' + processOperation($join.operation, $dbConfig, $format->indent(), ^Config(), $extensions) + ')',
+        join : Join[1] |
+                $j.joinType->map(jt|$jt->processJoinType($dbConfig, $format, $extensions))->orElse('')
+                        + $j.alias->map(a|^$a(name = '"' + $a.name + '"')) //Not sure why this is necessary, but it's retained to keep the generated SQL the same as previously (and does no real harm)
+                            ->toOne()->processOperation($dbConfig, $format->indent(), $extensions) + $format.separator()
+                        + ' ' + 'on (' + processOperation($j.join.operation, $dbConfig, $format->indent(), ^Config(), $extensions) + ')'
+      ]
+    );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::getDDLCommandsTranslator(): RelationalDDLCommandsTranslator[1]
+{
+  ^RelationalDDLCommandsTranslator(
+                createSchema = translateCreateSchemaStatementDefault_CreateSchemaSQL_1__DbConfig_1__String_1_,
+                dropSchema = translateDropSchemaStatementDefault_DropSchemaSQL_1__DbConfig_1__String_1_,
+                createTable = translateCreateTableStatementDuckDB_CreateTableSQL_1__DbConfig_1__String_1_,
+                dropTable = translateDropTableStatementDefault_DropTableSQL_1__DbConfig_1__String_1_,
+                loadTable = loadValuesToDbTableDefault_LoadTableSQL_1__DbConfig_1__String_MANY_,
+                createView = createView_CreateViewSQL_1__DbConfig_1__Extension_MANY__String_1_,
+                createFunction = createFunction_CreateFunctionSQL_1__DbConfig_1__Extension_MANY__String_1_              
+
+              );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::getLiteralProcessorsForDuckDB():Map<Type,LiteralProcessor>[1]
+{
+  let literalReplacementPairForString = ^LiteralReplacement(old = '\'', new = '\'\'');
+
+   newMap([
+      pair(StrictDate,     ^LiteralProcessor(format = '%s', transform = {d:StrictDate[1], dbTimeZone:String[0..1] | $d->convertDateToSqlStringDuckDB($dbTimeZone)})),
+      pair(DateTime,       ^LiteralProcessor(format = '%s', transform = {d:DateTime[1], dbTimeZone:String[0..1] | $d->convertDateToSqlStringDuckDB($dbTimeZone)})),
+      pair(Date,           ^LiteralProcessor(format = '%s', transform = {d:Date[1], dbTimeZone:String[0..1] | $d->convertDateToSqlStringDuckDB($dbTimeZone)})),
+      pair(Boolean,        ^LiteralProcessor(format = '%s', transform = toString_Any_1__String_1_->literalTransform()))
+   ]);
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::convertDateToSqlStringDuckDB(date:Date[1], dbTimeZone:String[0..1]):String[1]
+{
+   //Default to UTC, if timezone is not specified. GMT is the same as UTC, UTC is not actually a timezone
+   let timeZone = if( $dbTimeZone->isEmpty(), | 'GMT', |  $dbTimeZone->toOne());
+   if($date->hasSecond(),
+      | if ($date->hasSubsecond(),
+            | let d= format('%t{[' + $timeZone + ']yyyy-MM-dd HH:mm:ss.SSSSSS}', $date);
+              format('TIMESTAMP \'%s\'',$d);,
+            | let d= format('%t{[' + $timeZone + ']yyyy-MM-dd HH:mm:ss}', $date);
+              format('TIMESTAMP_S \'%s\'',$d);
+           ),
+      | if ($date->hasMonth() || $date->hasDay(),
+            | let d = format('%t{[' + $timeZone + ']yyyy-MM-dd}', $date);
+              format('DATE \'%s\'',$d);,
+            | fail('DuckDB doesn\'t support YEAR and YEAR-MONTH'); '';
+          )
+    );
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::translateCreateTableStatementDuckDB(createTableSQL:CreateTableSQL[1], dbConfig:DbConfig[1]) : String[1]
+{
+  let t= $createTableSQL.table;
+  let applyConstraints = $createTableSQL.applyConstraints;
+  'Create Table '+if($t.schema.name == 'default',|'',|$t.schema.name+'.')+$t.name+
+      + '('
+      + $t.columns->cast(@meta::relational::metamodel::Column)
+         ->map(c | $c.name->processColumnName($dbConfig) + ' ' +  dataTypeToSqlTextDuckDB($c.type) + if($c.nullable->isEmpty() || $applyConstraints == false, | '', | if($c.nullable == true , | ' NULL', | ' NOT NULL' )))
+        ->joinStrings(',')
+      + if ($t.primaryKey->isEmpty() || $applyConstraints == false, | '', | ', PRIMARY KEY(' + $t.primaryKey->map(c | $c.name)->joinStrings(',') + ')')
+      +');';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::getDynaFunctionToSqlForDuckDB(): DynaFunctionToSql[*]
+{
+  let allStates = allGenerationStates();
+
+  [
+    dynaFnToSql('array_max',              $allStates,            ^ToSql(format='array_aggregate(%s, \'max\')')),
+    dynaFnToSql('array_min',              $allStates,            ^ToSql(format='array_aggregate(%s, \'min\')')),
+    dynaFnToSql('array_sum',              $allStates,            ^ToSql(format='array_aggregate(%s, \'sum\')')),
+    dynaFnToSql('array_sort',             $allStates,            ^ToSql(format='array_sort(%s)')),
+    dynaFnToSql('array_reverse',          $allStates,            ^ToSql(format='array_reverse(%s)')),
+    dynaFnToSql('array_size',             $allStates,            ^ToSql(format='ifnull(len(%s), 0)')),
+    dynaFnToSql('array_append',           $allStates,            ^ToSql(format='array_append(%s, %s)')),
+    dynaFnToSql('array_position',         $allStates,            ^ToSql(format='(ifnull(array_position(%s, %s), 0)-1)')),
+    dynaFnToSql('array_slice',            $allStates,            ^ToSql(format='(%s[greatest(%s + 1, 1) : greatest(%s, 0)])')),
+    dynaFnToSql('array_drop',             $allStates,            ^ToSql(format='(%s[greatest(%s + 1, 1) : ])')),
+    dynaFnToSql('array_take',             $allStates,            ^ToSql(format='(%s[ : greatest(%s, 0)])')),
+    dynaFnToSql('array_first',            $allStates,            ^ToSql(format='(%s[1])')),
+    dynaFnToSql('array_last',             $allStates,            ^ToSql(format='(%s[-1])')),
+    dynaFnToSql('array_init',             $allStates,            ^ToSql(format='array_pop_back(%s)')),
+    dynaFnToSql('array_tail',             $allStates,            ^ToSql(format='array_pop_front(%s)')),    
+    dynaFnToSql('array_concatenate',      $allStates,            ^ToSql(format='array_cat(%s, %s)')),
+    dynaFnToSql('range',                  $allStates,            ^ToSql(format='range(%s, %s, %s)')),
+    dynaFnToSql('array_contains',         $allStates,            ^ToSql(format='ifnull(array_contains(%s, %s), false)')),
+    dynaFnToSql('array_distinct',         $allStates,            ^ToSql(format='array_distinct(%s)')),
+    dynaFnToSql('adjust',                 $allStates,            ^ToSql(format='date_add(%s)', transform={p:String[3] | $p->at(0) + ',' + constructIntervalFunction($p->at(2), $p->at(1)) })),
+    dynaFnToSql('bitAnd',                 $allStates,            ^ToSql(format='(cast(%s as BIGINT) & cast(%s as BIGINT))')),
+    dynaFnToSql('bitNot',                 $allStates,            ^ToSql(format='(~ cast(%s as BIGINT))')),
+    dynaFnToSql('bitOr',                  $allStates,            ^ToSql(format='(cast(%s as BIGINT) | cast(%s as BIGINT))')),
+    dynaFnToSql('bitShiftLeft',           $allStates,            ^ToSql(format='(cast(%s as BIGINT) << cast(%s as BIGINT))')),
+    dynaFnToSql('bitShiftRight',          $allStates,            ^ToSql(format='(cast(%s as BIGINT) >> cast(%s as BIGINT))')),
+    dynaFnToSql('bitXor',                 $allStates,            ^ToSql(format='xor(cast(%s as BIGINT), cast(%s as BIGINT))')),
+    dynaFnToSql('booland',                $allStates,            ^ToSql(format='bool_and(%s)')),   //aggregate function across rows (not and on conditions)
+    dynaFnToSql('boolor',                 $allStates,            ^ToSql(format='bool_or(%s)')),
+    dynaFnToSql('castBoolean',            $allStates,            ^ToSql(format='cast(%s as boolean)')),
+    dynaFnToSql('chr',                    $allStates,            ^ToSql(format='char(%s)')),
+    dynaFnToSql('concat',                 $allStates,            ^ToSql(format='concat%s', transform={p:String[*]|$p->joinStrings('(', ', ', ')')})),
+    // dynaFnToSql('convertDate',            $allStates,            ^ToSql(format='%s', transform={p:String[*] | $p->convertToDateH2()})),
+    // dynaFnToSql('convertDateTime',        $allStates,            ^ToSql(format='%s' , transform={p:String[*] | $p->convertToDateTimeH2()})),
+    dynaFnToSql('convertVarchar128',      $allStates,            ^ToSql(format='convert(%s, VARCHAR)')),
+    dynaFnToSql('date',                   $allStates,            ^ToSql(format='%s', transform={p:String[*] | $p->transformDateConstructionForDuckDB()})),
+    dynaFnToSql('dateDiff',               $allStates,            ^ToSql(format='datediff(\'%s\',%s,%s)', transform={p:String[*]|[$p->at(2)->replace('\'', '')->processDateDiffDurationUnitForDuckDB(),$p->at(0),$p->at(1)]})),
+    dynaFnToSql('datePart',               $allStates,            ^ToSql(format='date_trunc(\'day\', %s)')),
+    dynaFnToSql('dayOfMonth',             $allStates,            ^ToSql(format='day(%s)')),
+    dynaFnToSql('dayOfWeek',              $allStates,            ^ToSql(format='dayname(%s)')),
+    dynaFnToSql('dayOfWeekNumber',        $allStates,            ^ToSql(format='%s',transform=dayOfWeekNumberForDuckDB_String_$1_2$__String_1_)),
+    dynaFnToSql('dayOfYear',              $allStates,            ^ToSql(format='day(%s)')),
+    dynaFnToSql('decodeBase64',           $allStates,            ^ToSql(format='decode(from_base64(%s))')),
+    dynaFnToSql('encodeBase64',           $allStates,            ^ToSql(format='base64(encode(%s))')),
+    dynaFnToSql('extractFromSemiStructured', $allStates,         ^ToSql(format='%s', transform={p:String[3]|$p->processExtractFromSemiStructuredParamsFoDuckDb()})),
+    dynaFnToSql('first',                  $allStates,            ^ToSql(format='first(%s)')),
+    dynaFnToSql('firstDayOfMonth',        $allStates,            ^ToSql(format='date_trunc(\'month\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstDayOfQuarter',      $allStates,            ^ToSql(format='date_trunc(\'quarter\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstDayOfThisMonth',    $allStates,            ^ToSql(format='date_trunc(\'month\', now())')),
+    dynaFnToSql('firstDayOfThisQuarter',  $allStates,            ^ToSql(format='date_trunc(\'quarter\', now())')),
+    dynaFnToSql('firstDayOfThisYear',     $allStates,            ^ToSql(format='date_trunc(\'year\',now())')),
+    dynaFnToSql('firstDayOfWeek',         $allStates,            ^ToSql(format='date_add(%s, to_days(cast(-(isodow(%s)-1) as integer)))', transform={p:String[1] | $p->repeat(2)})),
+    dynaFnToSql('firstDayOfYear',         $allStates,            ^ToSql(format='date_trunc(\'year\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstHourOfDay',         $allStates,            ^ToSql(format='CAST(date_trunc(\'day\', %s) AS TIMESTAMP_S)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstMillisecondOfSecond',$allStates,           ^ToSql(format='date_trunc(\'second\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstMinuteOfHour',      $allStates,            ^ToSql(format='date_trunc(\'hour\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('firstSecondOfMinute',    $allStates,            ^ToSql(format='date_trunc(\'minute\', %s)', transform={p:String[1] | $p->repeat(1)})),
+    dynaFnToSql('generateGuid',           $allStates,            ^ToSql(format='CAST(uuid() AS VARCHAR)')),
+    dynaFnToSql('hour',                   $allStates,            ^ToSql(format='hour(%s)')),
+    dynaFnToSql('hashCode',               $allStates,            ^ToSql(format='hash(%s)::BITSTRING::BIGINT', transform={p:String[*] | $p->joinStrings(', ')})),
+    dynaFnToSql('indexOf',                $allStates,            ^ToSql(format='instr(%s, %s)', transform={p:String[2] | [$p->at(0), $p->at(1)]})),  // TODO - pure uses 0-based indexing,  duck db returns location with 1-based index , keeping this as H2 also returns 1-based currently, many user tests need to be fixed
+    dynaFnToSql('isNumeric',              $allStates,            ^ToSql(format='(lower(%s) = upper(%s))')),
+    dynaFnToSql('isAlphaNumeric',         $allStates,            ^ToSql(format='regexp_matches(%s,\'^[a-zA-Z0-9]*$\')', transform={p:String[1]|$p})),
+    dynaFnToSql('joinStrings',            $allStates,            ^ToSql(format='string_agg(%s,%s)')),
+    dynaFnToSql('last',                   $allStates,            ^ToSql(format='last(%s)')),
+    dynaFnToSql('length',                 $allStates,            ^ToSql(format='length(%s)')),
+    dynaFnToSql('lpad',                   $allStates,            ^ToSql(format='lpad(%s,%s,%s)', transform=processPaddingParams_String_MANY__String_MANY_)),
+    dynaFnToSql('matches',                $allStates,            ^ToSql(format='%s similar to %s', transform={p:String[2]|$p})),
+    dynaFnToSql('md5',                    $allStates,            ^ToSql(format='md5(%s)')),
+    dynaFnToSql('maxBy',                  $allStates,            ^ToSql(format='MAX_BY(%s)', transform={p:String[*] | $p->joinStrings(', ')})),
+    dynaFnToSql('minBy',                  $allStates,            ^ToSql(format='MIN_BY(%s)', transform={p:String[*] | $p->joinStrings(', ')})),
+    dynaFnToSql('minute',                 $allStates,            ^ToSql(format='minute(%s)')),
+    dynaFnToSql('mod',                    $allStates,            ^ToSql(format='cast(fmod(%s,%s) as integer)')),
+    dynaFnToSql('month',                  $allStates,            ^ToSql(format='month(%s)')),
+    dynaFnToSql('monthNumber',            $allStates,            ^ToSql(format='month(%s)')),
+    dynaFnToSql('monthName',              $allStates,            ^ToSql(format='monthname(%s)')),
+    // dynaFnToSql('mostRecentDayOfWeek',    $allStates,            ^ToSql(format='date_add(DAY, case when %s - DAY_OF_WEEK(%s) > 0 then %s - DAY_OF_WEEK(%s) - 7 else %s - DAY_OF_WEEK(%s) end, %s)', transform={p:String[1..2] | $p->formatMostRecentH2('current_date()')}, parametersWithinWhenClause = [false, false])),
+    dynaFnToSql('now',                    $allStates,            ^ToSql(format='cast(now() as timestamp)')),
+    // dynaFnToSql('parseDate',              $allStates,            ^ToSql(format='parsedatetime(%s,%s)')),
+    dynaFnToSql('parseDecimal',           $allStates,            ^ToSql(format='%s', transform={p:String[*] |$p->transformParseDecimal()})),
+    dynaFnToSql('parseFloat',             $allStates,            ^ToSql(format='cast(%s as float)')),
+    dynaFnToSql('parseInteger',           $allStates,            ^ToSql(format='cast(%s as BIGINT)')),
+    dynaFnToSql('parseJson',              $allStates,            ^ToSql(format='cast(%s as JSON)')),
+    dynaFnToSql('position',               $allStates,            ^ToSql(format='position(%s IN %s)')),
+    // dynaFnToSql('previousDayOfWeek',      $allStates,            ^ToSql(format='date_add(DAY, case when %s - DAY_OF_WEEK(%s) >= 0 then %s - DAY_OF_WEEK(%s) - 7 else %s - DAY_OF_WEEK(%s) end, %s)', transform={p:String[1..2] | $p->formatMostRecentH2('current_date()')}, parametersWithinWhenClause = [false, false])),
+    dynaFnToSql('quarter',                $allStates,            ^ToSql(format='quarter(%s)')),
+    dynaFnToSql('quarterNumber',          $allStates,            ^ToSql(format='quarter(%s)')),
+    dynaFnToSql('regexpCount',            $allStates,            ^ToSql(format='%s', transform={p:String[3]|$p->transformRegexpCount()})),
+    dynaFnToSql('regexpExtract',          $allStates,            ^ToSql(format='%s', transform={p:String[5]|$p->transformRegexpExtract()})),
+    dynaFnToSql('regexpIndexOf',          $allStates,            ^ToSql(format='%s', transform={p:String[4]|$p->transformRegexpIndexOf()})),
+    dynaFnToSql('regexpLike',             $allStates,            ^ToSql(format='regexp_matches(%s)', transform={p:String[3]|$p->transformRegexpLike()})),
+    dynaFnToSql('regexpReplace',          $allStates,            ^ToSql(format='regexp_replace(%s)', transform={p:String[5]|$p->transformRegexpReplace()})),
+    dynaFnToSql('reverseString',          $allStates,            ^ToSql(format='reverse(%s)')),
+    dynaFnToSql('round',                  $allStates,            ^ToSql(format='round(%s, %s)', transform=transformRound_String_MANY__String_MANY_)),
+    dynaFnToSql('rpad',                   $allStates,            ^ToSql(format='rpad(%s,%s,%s)', transform=processPaddingParams_String_MANY__String_MANY_)),
+    dynaFnToSql('second',                 $allStates,            ^ToSql(format='second(%s)')),
+    dynaFnToSql('sha1',                   $allStates,            ^ToSql(format='sha1(%s)')),
+    dynaFnToSql('sha256',                 $allStates,            ^ToSql(format='sha256(%s)')),
+    dynaFnToSql('splitPart',              $allStates,            ^ToSql(format='split_part(%s, %s, %s)')),
+    dynaFnToSql('substring',              $allStates,            ^ToSql(format='substring%s', transform={p:String[*]|$p->joinStrings('(', ', ', ')')})),  // TODO - pure uses 0-based indexing,  duck db returns location with 1-based index , keeping this as H2 also returns 1-based currently, many user tests need to be fixed
+    dynaFnToSql('stdDevPopulation',       $allStates,            ^ToSql(format='stddev_pop(%s)')),
+    dynaFnToSql('stdDevSample',           $allStates,            ^ToSql(format='stddev_samp(%s)')),
+    dynaFnToSql('timeBucket',             $allStates,            ^ToSql(format='time_bucket(%s)', transform={p:String[3] | constructIntervalFunction($p->at(2), $p->at(1)) + ', ' + $p->at(0) + ', ' + constructTimeBucketOffset($p->at(2))})),
+    dynaFnToSql('today',                  $allStates,            ^ToSql(format='cast(today() as timestamp_s)')),
+    dynaFnToSql('toDecimal',              $allStates,            ^ToSql(format='cast(%s as decimal)')),
+    dynaFnToSql('toFloat',                $allStates,            ^ToSql(format='cast(%s as double)')),
+    dynaFnToSql('toString',               $allStates,            ^ToSql(format='cast(%s as varchar)')),
+    dynaFnToSql('toJson',                 $allStates,            ^ToSql(format='(json(%s)::STRING)')),
+    dynaFnToSql('toVariant',              $allStates,            ^ToSql(format='ifnull(to_json(%s), \'null\'::json)')),
+    dynaFnToSql('toVariantList',          $allStates,            ^ToSql(format='list_value(%s)', transform={p:String[*] | $p->joinStrings(',')})),
+    dynaFnToSql('toVariantObject',        $allStates,            ^ToSql(format='MAP {%s}', transform={p:String[*] | range(0, $p->size(), 2)->map(i | $p->at($i) + ': ' + $p->at($i + 1))->joinStrings(', ')})),
+    dynaFnToSql('variantTo',              $allStates,            ^ToSql(format='%s', transform={p:String[2] | if($p->at(1)->startsWith('VARCHAR'), |'(%s->>\'$\')'->format($p->at(0)), |'cast(%s as %s)'->format($p))})),
+    dynaFnToSql('keys',                   $allStates,            ^ToSql(format='map_keys(%s)')),
+    dynaFnToSql('values',                 $allStates,            ^ToSql(format='map_values(%s)')),    
+    dynaFnToSql('mapConcatenate',         $allStates,           ^ToSql(format='map_concat(%s, %s)')),  
+    dynaFnToSql('array_flatten',          $allStates,            ^ToSql(format='flatten(%s)')),  
+    // dynaFnToSql('toTimestamp',            $allStates,            ^ToSql(format='%s', transform={p:String[2] | $p->transformToTimestampH2()})),
+    dynaFnToSql('weekOfYear',             $allStates,            ^ToSql(format='week(%s)')),
+    dynaFnToSql('year',                   $allStates,            ^ToSql(format='year(%s)')),
+    dynaFnToSql('jaroWinklerSimilarity',  $allStates,            ^ToSql(format='jaro_winkler_similarity(%s, %s)')),
+    dynaFnToSql('levenshteinDistance',    $allStates,            ^ToSql(format='levenshtein(%s, %s)')),
+    dynaFnToSql('varianceSample',         $allStates,            ^ToSql(format='%s', transform={p:String[*] | if($p->size() == 1,|'var_samp('+$p->toOne()+')',|'list_var_samp('+$p->joinStrings('[',',',']')+')'); })),
+    dynaFnToSql('variancePopulation',     $allStates,            ^ToSql(format='%s', transform={p:String[*] | if($p->size() == 1,|'var_pop('+$p->toOne()+')',|'list_var_pop('+$p->joinStrings('[',',',']')+')'); })),
+    dynaFnToSql('variance',               $allStates,            ^ToSql(format='%s', transform={p:String[*]| if ($p->last() == 'true', | 'list_var_samp', |'list_var_pop') + '('+$p->init()->joinStrings('[', ',', ']')+')'}))
+  ];
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processExtractFromSemiStructuredParamsFoDuckDb(params:String[3]):String[1]
+{
+  let baseRelationalOp = $params->at(0);
+  let pathNavigation = $params->at(1);
+  let returnType = $params->at(2);
+
+  let elementAccess = format('json_extract(%s, \'$.%s\')', [$baseRelationalOp, $pathNavigation]);
+
+  if ($returnType->in(['CHAR', 'VARCHAR', 'STRING']), | 'cast(' + $elementAccess + ' as VARCHAR)', |
+  if ($returnType->in(['DATE','DATETIME', 'TIMESTAMP']), | 'cast(' + $elementAccess + ' as TIMESTAMP)', |
+  if ($returnType == 'BOOLEAN', | 'cast(' + $elementAccess + ' as BOOLEAN)', |
+  if ($returnType == 'FLOAT', | 'cast(' + $elementAccess + ' as DOUBLE)', |
+  if ($returnType == 'INTEGER', | 'cast(' + $elementAccess + 'as INTEGER)', |
+  $elementAccess)))));
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processTableFunctionParamPlaceHolder(r:RelationalOperationElement[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  $r->match([
+    t: TableFunctionParamPlaceHolder[1] | $t.var->replaceVarPlaceHolderForAppGeneration($sgc),
+    t: ProcedureVariablePlaceHolder[1] | $t.var->replaceProcedurevariable($sgc),
+    r: RelationalOperationElement[1] | 'sqlQueryToString for relational element ' + $r->type().name->toOne() + ' has not been implemented yet for snowflake'
+   ]);
+}
+
+function <<access.private>>  meta::relational::functions::sqlQueryToString::duckDB::replaceVarPlaceHolderForAppGeneration(v:VarPlaceHolder[1], sgc:SqlGenerationContext[1]): String[1]
+{
+  assertEmpty($v.propertyPath, 'processing for variable with propertyPath access is not implemented');
+  $v.name;
+}
+
+function <<access.private>>  meta::relational::functions::sqlQueryToString::duckDB::replaceProcedurevariable(v:VarPlaceHolder[1], sgc:SqlGenerationContext[1]): String[1]
+{
+  assertEmpty($v.propertyPath, 'processing for variable with propertyPath access is not implemented');
+  ':'+$v.name;
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::transformRegexpCount(params:String[3]):String[1]
+{
+  let regexpExtractAll = 'regexp_extract_all(' + $params->at(0)->enableEscapeSequence() + ',' + $params->at(1) + ',0,' + $params->at(2)->regexpParametersToPatternFlagsForDuckDB() + ')';
+  'length(' + $regexpExtractAll + ')';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::transformRegexpLike(params:String[3]):String[1]
+{
+  $params->at(0)->enableEscapeSequence() + ', ' + $params->at(1) + ', ' + $params->at(2)->regexpParametersToPatternFlagsForDuckDB();
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::transformRegexpReplace(params:String[5]):String[1]
+{
+  let originalPatterns = $params->at(4)->regexpParametersToPatternFlagsForDuckDB();
+  let transformedPatterns = if ($params->at(3) == 'true', | '\'' + $originalPatterns->removeQuotesIfExist() + 'g\'', | $originalPatterns);
+  $params->at(0)->enableEscapeSequence() + ', ' + $params->at(1) + ', ' + $params->at(2) + ', ' + $transformedPatterns;
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::transformRegexpExtract(params:String[5]):String[1]
+{
+  let transformedPatterns = $params->at(4)->regexpParametersToPatternFlagsForDuckDB();
+  let transformedParams = $params->at(0)->enableEscapeSequence() + ', ' + $params->at(1) + ', ' + $params->at(3) + ', ' + $transformedPatterns;
+  if ($params->at(2) == 'true', | 'regexp_extract_all(' + $transformedParams + ')', | 'regexp_extract(' + $transformedParams + ')');
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::transformRegexpIndexOf(params:String[4]):String[1]
+{
+  let originalString = $params->at(0)->enableEscapeSequence();
+  let transformedPatterns = $params->at(3)->regexpParametersToPatternFlagsForDuckDB();
+  'strpos(' + $originalString + ', regexp_extract(' + $originalString + ', ' + $params->at(1) + ', ' + $params->at(2) + ', ' + $transformedPatterns + '))';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::enableEscapeSequence(originalString:String[1]):String[1]
+{
+  if ($originalString->regexpLike('\\[bnrft]'), | 'E' + $originalString, | $originalString);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::regexpParametersToPatternFlagsForDuckDB(regexpParametersAsString: String[1]): String[1]
+{
+  let regexpParameters = $regexpParametersAsString->removeQuotesIfExist()->split(',');
+  let regexpParametersMap = newMap([
+    pair('CASE_SENSITIVE', 'c'),
+    pair('CASE_INSENSITIVE', 'i'),
+    pair('MULTILINE', 'm'),
+    pair('NON_NEWLINE_SENSITIVE', 's')
+  ]);
+  $regexpParameters->map(p | $regexpParametersMap->get($p))->filter(f | $f != '')->joinStrings('\'', '', '\'');
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::dayOfWeekNumberForDuckDB(dayOfWeek: String[1..2]):String[1]
+{
+  if($dayOfWeek->size()==1,
+   | 'dayofweek('+$dayOfWeek->at(0)+') +1',            //dayofweek(date) gives (Sunday = 0, Saturday = 6) >> we need from 1 to 7
+   | assert(or($dayOfWeek->at(1)=='\'Sunday\'',$dayOfWeek->at(1)=='\'Monday\''),'DayOfWeekNumber Function requires either Sunday or Monday as First Day of Week');
+     if($dayOfWeek->at(1)=='\'Sunday\'',
+      |'dayofweek('+$dayOfWeek->at(0)+')+1',
+      |'isodow('+$dayOfWeek->at(0)+')'                           // (Monday = 1, Sunday = 7).
+     );
+  );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processPaddingParams(p:String[*]):String[*]
+{
+   if($p->size()==2,| $p->concatenate('\' \''),| $p);    //pad with empty spaces by default
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processDateDiffDurationUnitForDuckDB(durationUnit:String[1]):String[1]
+{
+   let durationEnumNames = [DurationUnit.YEARS,DurationUnit.MONTHS,DurationUnit.WEEKS,DurationUnit.DAYS,DurationUnit.HOURS,DurationUnit.MINUTES,DurationUnit.SECONDS,DurationUnit.MILLISECONDS]->map(e|$e->toString());
+   let durationDbNames = ['year', 'month', 'week', 'day', 'hour', 'minute', 'second', 'millisecond'];
+   $durationEnumNames->zip($durationDbNames)->filter(h | $h.first == $durationUnit).second->toOne();
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::constructIntervalFunction(unit:String[1], i:String[1]):String[1]
+{
+   let unitWithoutQuotes = $unit->removeQuotesIfExist();
+
+   let interval_func= [
+      pair(DurationUnit.YEARS->toString(), 'to_years'),
+      pair(DurationUnit.MONTHS->toString(), 'to_months'),
+      pair(DurationUnit.WEEKS->toString(), 'to_weeks'),
+      pair(DurationUnit.DAYS->toString(), 'to_days'),
+      pair(DurationUnit.HOURS->toString(), 'to_hours'),
+      pair(DurationUnit.MINUTES->toString(), 'to_minutes'),
+      pair(DurationUnit.SECONDS->toString(), 'to_seconds'),
+      pair(DurationUnit.MILLISECONDS->toString(), 'to_milliseconds'),
+      pair(DurationUnit.MICROSECONDS->toString(), 'to_microseconds')
+   ]->filter(p | $p.first == $unitWithoutQuotes).second->toOne('Unit not found: ' + $unitWithoutQuotes);
+
+   $interval_func +'(' + $i +')';
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::transformDateConstructionForDuckDB(params:String[*]):String[1]
+{
+  let paramsSize = $params->size();
+   assert($paramsSize != 3 || $paramsSize != 6,'Incorrect number of parameters for date construction! The correct usage is either date(<year>, <month>, <day>) or date(<year>, <month>, <day>, <hour>, <minute>, <second>)');
+   if ($paramsSize == 3,
+      |'make_date(' + $params->joinStrings(',') + ')',
+      |'make_timestamp(' + $params->joinStrings(',') + ')');
+}
+
+// DuckDb uses a different origin for calculation of timebuckets; this offset helps to standardize toward unix epoch as origin and
+// the offset for intervals < WEEK are set to align with Snowflake's methodology, as opposed to that which is outlined in DuckDb
+// ref: https://github.com/duckdb/duckdb/blob/68bd4a5277430245e3d9edf1abbb9813520a3dff/extension/core_functions/scalar/date/time_bucket.cpp#L18
+function meta::relational::functions::sqlQueryToString::duckDB::constructTimeBucketOffset(unit:String[1]):String[1]
+{
+  let unitWithoutQuotes = $unit->removeQuotesIfExist();
+  let ISOMondayEpochOffset = 'timestamp \'1969-12-29 00:00:00\'';
+  let EpochOffset = 'timestamp \'1970-01-01 00:00:00\'';
+
+  let offset = [
+      pair(DurationUnit.YEARS->toString(), $EpochOffset),
+      pair(DurationUnit.MONTHS->toString(), $EpochOffset),
+      pair(DurationUnit.WEEKS->toString(), $ISOMondayEpochOffset),
+      pair(DurationUnit.DAYS->toString(), $EpochOffset),
+      pair(DurationUnit.HOURS->toString(), $EpochOffset),
+      pair(DurationUnit.MINUTES->toString(), $EpochOffset),
+      pair(DurationUnit.SECONDS->toString(), $EpochOffset)
+   ]->filter(p | $p.first == $unitWithoutQuotes).second->toOne('Unit not found: ' + $unitWithoutQuotes);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processFrameValueForDuckDB(frameValue:meta::relational::metamodel::FrameValue[1], sgc:SqlGenerationContext[1]):String[1]
+{
+   $frameValue->match([
+                        u: meta::relational::metamodel::UnboundedFrameValue[1] | 'UNBOUNDED ' + $u.direction->processFrameValueDirection(),
+                        c: meta::relational::metamodel::FrameCurrentRowValue[1] | 'CURRENT ROW',
+                        i: meta::relational::metamodel::FrameIntervalValue[1] | 'INTERVAL ' + $i.value->processOperation($sgc) + ' ' + $i.durationUnit->toString() + ' ' + $i.direction->processFrameValueDirection(),
+                        l: meta::relational::metamodel::FrameLiteralValue[1] | $l.value->processOperation($sgc) + ' ' + $l.direction->processFrameValueDirection()
+                      ]);
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::processWindowFrameForDuckDB(frame:meta::relational::metamodel::Frame[1], sgc:SqlGenerationContext[1]):String[1]
+{
+   let frameType = if($frame.frameType == meta::relational::metamodel::FrameType.ROWS, | 'ROWS BETWEEN', | 'RANGE BETWEEN');
+   let offsetFrom = $frame.offsetFrom->processFrameValueForDuckDB($sgc);
+   let offsetTo = $frame.offsetTo->processFrameValueForDuckDB($sgc);
+   $frameType + ' ' + $offsetFrom + ' AND ' + $offsetTo;
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::processWindowColumnForDuckDB(w:WindowColumn[1], sgc:SqlGenerationContext[1]):String[1]
+{
+   let partitionTranslation = if($w.window.partition->isNotEmpty(),
+        |'Partition By ' + $w.window.partition->map(f|$f->processOperation($sgc))->joinStrings(','),
+        |'');
+   let orderByTranslation = if($w.window.sortBy->isNotEmpty(),
+        |'Order By '+ $w.window.sortBy->map(s|$s.sortByElement->toOne()->processOperation($sgc) + if($s.sortDirection->isNotEmpty(), | ' ' +$s.sortDirection->toOne().name + if($s.sortDirection == meta::relational::metamodel::SortDirection.ASC, | ' NULLS LAST', | ' NULLS FIRST') , | ''))->joinStrings(', '),
+        |'');
+   let windowFrameTranslation = if($w.window.frame->isNotEmpty(),
+        |$w.window.frame->toOne()->processWindowFrameForDuckDB($sgc),
+        |'');
+   $w.func->processOperation($sgc) +
+   ' OVER (' +
+   [$partitionTranslation, $orderByTranslation, $windowFrameTranslation]->filter(s | $s != '')->joinStrings(' ') +
+   + ')';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSelectSQLQueryForDuckDB(s:SelectSQLQuery[1], sgc:SqlGenerationContext[1], isSubSelect:Boolean[1]):String[1]
+{
+   $s->processSelectSQLQueryForDuckDB($sgc.dbConfig, $sgc.format, $sgc.config, $isSubSelect, $sgc.extensions);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSelectSQLQueryForDuckDB(s:SelectSQLQuery[1], dbConfig : DbConfig[1], format:Format[1], config:Config[1], isSubSelect : Boolean[1], extensions:Extension[*]):String[1]
+{
+  let opStr = if($s.filteringOperation->isEmpty(), |'', |$s.filteringOperation->map(s|$s->processOperation($dbConfig, $format->indent(), ^$config(callingFromFilter = true), $extensions))->filter(s|$s != '')->joinStrings(' <||> '));
+  let havingStr = if($s.havingOperation->isEmpty(), |'', |$s.havingOperation->map(s|$s->processOperation($dbConfig, $format->indent(), $config, $extensions))->filter(s|$s != '')->joinStrings(' <||> '));
+  let qualifyStr = if($s.qualifyOperation->isEmpty(), |'', |$s.qualifyOperation->map(s|$s->processOperation($dbConfig, $format->indent(), $config, $extensions))->filter(s|$s != '')->joinStrings(' <||> '));
+
+  $format.separator + 'select ' + if($s.distinct == true,|'distinct ',|'') +
+  processSelectColumns($s.columns, $dbConfig, $format->indent(), true, $extensions) +
+  if($s.data == [],
+    | '',
+    | let fromStr = $s.data->toOne()->processJoinTreeNode([], $dbConfig, $format->indent(), [], $extensions);
+      ' ' + $format.separator + 'from ' + if($s.pivot->isEmpty(), | $fromStr, | '(' + processPivotForDuckDB($fromStr, $s.pivot->toOne(), $dbConfig, $format, ^$config(useUnqualifiedColumnNameInPivot = true), $extensions) + ')');
+  ) +
+  if (eq($opStr, ''), |'', | ' ' + $format.separator + 'where ' + $opStr) +
+  if ($s.groupBy->isEmpty(),|'',| ' ' + $format.separator + 'group by '+$s.groupBy->processGroupByColumnsForDuckDB($s.columns, $dbConfig, $format->indent(), $extensions)->makeString(',')) +
+  if (eq($havingStr, ''), |'', | ' ' + $format.separator + 'having ' + $havingStr) +
+  if (eq($qualifyStr, ''), |'', | ' ' + $format.separator + 'qualify ' + $qualifyStr) +
+  if ($s.orderBy->isEmpty(),|'',| ' ' + $format.separator + 'order by '+ $s.orderBy->processOrderBy($dbConfig, $format->indent(), $config, $extensions)->makeString(',')) +
+  processLimit($s, $dbConfig, $format, $extensions, processTakeDefault_SelectSQLQuery_1__Format_1__DbConfig_1__Extension_MANY__String_1_, processSliceOrDropForDuckDB_SelectSQLQuery_1__Format_1__DbConfig_1__Extension_MANY__Any_1__String_1_);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processGroupByColumnsForDuckDB(groupByColumns:RelationalOperationElement[*], selectColumns:RelationalOperationElement[*], dbConfig : DbConfig[1], format:Format[1], extensions:Extension[*]):String[*]
+{ 
+   let selectColNames = $selectColumns->map(c | $c->match([
+                                                    a: Alias[1] | $a.name, 
+                                                    any: Any[*] | $any
+                                                  ])
+                                           );
+   $groupByColumns->map(c | $c->match([
+                                a:Alias[1] | ($selectColNames->indexOf($a.name) + 1)->toString(),
+                                c:TableAliasColumn[1] | $c->processOperation($dbConfig, $format, $extensions)
+                               ])
+                       );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processPivotForDuckDB(fromStr:String[1], p:Pivot[1], dbConfig : DbConfig[1], format:Format[1], config:Config[1], extensions:Extension[*]):String[1]
+{
+  $p->match([
+              sp:StaticPivot[1] | processStaticPivotForDuckDB($fromStr, $sp, $dbConfig, $format, $config, $extensions),
+              dynamicPivot:Pivot[1] | let pivotDynaFunction = ^DynaFunction(
+                                                                name = 'concat',
+                                                                parameters = [^Literal(value='\'')]->concatenate($dynamicPivot.pivotColumns->toOne()->cast(@ColumnName))->concatenate(^Literal(value='\''))
+                                                              );
+                                      $format.separator + 'pivot ' + $fromStr +
+                                      ' ' + $format.separator + 'on ' + processSelectColumns($pivotDynaFunction, $dbConfig, $format->indent(), $config, false, $extensions) +
+                                      ' ' + $format.separator + 'using ' + processSelectColumns($dynamicPivot.aggColumns->toOne(), $dbConfig, $format->indent(), $config, true, $extensions);
+            ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processStaticPivotForDuckDB(fromStr:String[1], staticPivot:StaticPivot[1], dbConfig : DbConfig[1], format:Format[1], config:Config[1], extensions:Extension[*]):String[1]
+{
+  let pivotColumnName = $dbConfig.identifierProcessor($staticPivot.pivotColumns->toOne()->cast(@ColumnName).name);
+  let aggColumns = $staticPivot.aggColumns;
+  let processedAggColumns = processSelectColumns($aggColumns->cast(@Alias)->map(a | ^$a(name = '"_|__' + $a.name + '\'"')), $dbConfig, $format->indent(), $config, true, $extensions);
+  let staticPivotValueAliases = $staticPivot.values->map(v | ^Alias(name = '"\'' + $v.value->toString(), relationalElement = $v));
+  let processedStaticPivotValues = $staticPivotValueAliases->map(s | $s->processOperation($dbConfig, $format->indent(), $config, $extensions))->joinStrings(',');
+  ' ' + $format.separator + 'pivot ' + $fromStr +
+  ' ' + $format.separator + 'on ' + $pivotColumnName +
+  ' ' + $format.separator + 'in (' + $processedStaticPivotValues + ')' +
+  ' ' + $format.separator + 'using ' + $processedAggColumns;
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSliceOrDropForDuckDB(s:SelectSQLQuery[1], format:Format[1],dbConfig : DbConfig[1], extensions:Extension[*], size:Any[1]):String[1]
+{
+   '%s offset %s'->format([$format.separator, $s.fromRow->toOne()->getValueForTake($format, $dbConfig, $extensions)]) + if ($size == -1, | '', | ' limit %s'->format($size));
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::columnNameToIdentifierForDuckDB(columnName: String[1], dbConfig: DbConfig[1]): String[1]
+{
+   if(
+    $dbConfig.isDbReservedIdentifier($columnName->toLower()) ||
+    // TODO: the way we handle quoting right now is not systematic, i.e. we allow so many way to interject custom logic
+    // as such, for duckdb, to keep it simple, we will not use the default implementation of converting column name to identifier
+    (!$columnName->startsWith('"') && (
+      $columnName->contains(' ') ||
+      $columnName->contains('/') ||
+      $columnName->contains('|')
+    )),
+    |'"' + $columnName + '"',
+    |$columnName
+  );
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::duckDBReservedWords():String[*]
+{
+    //https://github.com/duckdb/duckdb/blob/main/third_party/libpg_query/grammar/keywords/reserved_keywords.list
+    [
+      'ALL', 'ANALYSE', 'ANALYZE', 'AND', 'ANY', 'ARRAY', 'AS', 'ASC_P', 'ASYMMETRIC', 'BOTH', 'CASE', 'CAST', 'CHECK_P',
+      'COLLATE', 'COLUMN', 'CONSTRAINT', 'CREATE_P', 'DEFAULT', 'DEFERRABLE', 'DESC_P', 'DESCRIBE', 'DISTINCT', 'DO', 'ELSE',
+      'END_P', 'EXCEPT', 'FALSE_P', 'FETCH','FOR', 'FOREIGN', 'FROM', 'GRANT', 'GROUP_P', 'HAVING', 'QUALIFY', 'IN_P', 'INITIALLY',
+      'INTERSECT', 'INTO', 'LATERAL_P', 'LEADING', 'LIMIT', 'NOT', 'NULL_P', 'OFFSET', 'ON', 'ONLY', 'OR', 'ORDER', 'PIVOT',
+      'PIVOT_WIDER', 'PIVOT_LONGER', 'PLACING', 'PRIMARY', 'REFERENCES', 'RETURNING', 'SELECT', 'SHOW', 'SOME', 'SUMMARIZE',
+      'SYMMETRIC', 'TABLE', 'THEN', 'TO', 'TRAILING', 'TRUE_P', 'UNION', 'UNIQUE', 'UNPIVOT', 'USING', 'VARIADIC', 'WHEN',
+      'WHERE', 'WINDOW', 'WITH'
+    ];
+}
+
+function meta::relational::functions::sqlQueryToString::duckDB::processJoinStringsOperationForDuckDB(js:JoinStrings[1], sgc:SqlGenerationContext[1]): String[1]
+{
+  processJoinStringsOperation($js, $sgc, {col, sep| 'group_concat(' + $col + if($sep == '\'\'', |'', |',' + $sep) + ' )'},
+                                        {strs, sep| $strs->joinStrings('concat(', if('\'\'' == $sep, |', ', |',' + $sep + ',') , ')')});
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSemiStructuredElementForDuckDB(s:RelationalOperationElement[1], sgc:SqlGenerationContext[1]): String[1]
+{
+   $s->match([
+      o:SemiStructuredObjectNavigation[1]     | $o->processSemiStructuredObjectNavigationForDuckDB($sgc),
+      f:SemiStructuredArrayFlatten[1]         | $f->processSemiStructuredArrayFlattenForDuckDB($sgc),
+      f:SemiStructuredArrayFlattenRelation[1] | ^SemiStructuredArrayFlatten(navigation = $f.navigation)->processSemiStructuredArrayFlattenForDuckDB($sgc)
+   ])
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSemiStructuredArrayFlattenForDuckDB(s:SemiStructuredArrayFlatten[1], sgc:SqlGenerationContext[1]): String[1]
+{
+   // https://duckdb.org/docs/stable/sql/query_syntax/unnest.html
+   let processedNavigation = $s.navigation->processOperation($sgc);
+   '(select unnest(' + $processedNavigation + ', recursive := false) as VALUE)';
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processSemiStructuredObjectNavigationForDuckDB(s:SemiStructuredObjectNavigation[1], sgc:SqlGenerationContext[1]): String[1]
+{
+   let processedOperand = $s.operand->processOperation($sgc);
+
+   let elementAccess = $s->match([
+      p: SemiStructuredPropertyAccess[1]     | $p.property,
+      a: SemiStructuredArrayElementAccess[1] | $a.index
+   ]);
+
+   '%s->%s'->format([
+      $processedOperand,
+      $elementAccess->processOperation($sgc)
+   ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::buildLambdaParameter(param: RelationalLambdaParameter[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  'cast("%s" as %s)'->format([$param.name, $sgc.dbConfig.dataTypeToSqlText($param.type)]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::buildLambda(lambda: RelationalLambda[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  $lambda->match([
+    fold: FoldRelationalLambda[1] | buildFoldLambda($fold, $sgc),
+    map: MapRelationalLambda[1] | buildMapLambda($map, $sgc),
+    filter: FilterRelationalLambda[1] | buildFilterLambda($filter, $sgc)
+  ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::buildFoldLambda(lambda: FoldRelationalLambda[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  'cast(reduce(%s, lambda "%s", "%s" : %s, %s) as %s)'->format([
+    $lambda.parameters->at(0).value->processOperation($sgc),
+    $lambda.parameters->at(1).name,
+    $lambda.parameters->at(0).name,
+    $lambda.body->processOperation($sgc),
+    $lambda.parameters->at(1).value->processOperation($sgc),
+    $sgc.dbConfig.dataTypeToSqlText($lambda.parameters->at(1).type)
+  ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::buildMapLambda(lambda: MapRelationalLambda[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  'apply(%s, lambda "%s" : %s)'->format([
+      $lambda.parameters->at(0).value->processOperation($sgc),
+      $lambda.parameters->at(0).name,
+      $lambda.body->processOperation($sgc)
+   ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::buildFilterLambda(lambda: FilterRelationalLambda[1], sgc: SqlGenerationContext[1]): String[1]
+{
+  'filter(%s, lambda "%s" : %s)'->format([
+      $lambda.parameters->at(0).value->processOperation($sgc),
+      $lambda.parameters->at(0).name,
+      $lambda.body->processOperation($sgc)
+   ]);
+}
+
+function <<access.private>> meta::relational::functions::sqlQueryToString::duckDB::processJoinTreeNodeWithLateralJoinForDuckDB(j:JoinTreeNode[1], dbConfig : DbConfig[1], format:Format[1], extensions:Extension[*]):String[1]
+{
+   ', lateral '
+   + $j.alias
+         ->map(a|^$a(name = '"' + $a.name + '"'))
+         ->toOne()->processOperation($dbConfig, ^$format(newLine = '')->indent(), $extensions) + $format.separator();
+}
